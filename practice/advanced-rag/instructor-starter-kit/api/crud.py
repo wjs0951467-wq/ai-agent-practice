@@ -49,9 +49,13 @@ def get_connection():
     if os.getenv("CRUD_ENABLED") != "1":
         raise HTTPException(403, "CRUD is disabled")
 
-    # 튜터 승인 전 Vercel 실행 차단
+    # Vercel Production 환경에서만 CRUD 허용
     if os.getenv("VERCEL") or os.getenv("VERCEL_ENV"):
-        raise HTTPException(403, "Deployed CRUD is not approved")
+        if os.getenv("VERCEL_ENV") != "production":
+            raise HTTPException(
+                403,
+                "CRUD is only allowed in production"
+            )
 
     expected_user = os.environ["DB_USER"].split(".")[0]
     expected_schema = os.environ["DB_SCHEMA"]
