@@ -12,3 +12,12 @@ reports/
 supabase/
 *.pdf
 *.log
+
+# Local DB verification scripts
+/db_connection_manual.py
+/db_crud_manual.py
+/db_env_manual.py
+/db_vector_manual.py
+
+# Local API request payload
+/body.json
