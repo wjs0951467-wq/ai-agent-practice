@@ -125,5 +125,9 @@ SHA256: `d0b34baa035331385acc5dd6929ce5e0ec5a227505ade3c69f2a37f84b6bd83b`
 - 근거 충분성, 유사도 임계값, 동적 후보 선택, 답변 완전성, 검색 단계 개별 지연을 후속 장에서 검토한다.
 - 공식 해시 및 학원 비용 한도, 강사의 별도 LangSmith 전송 범위 확인은 미확인이다.
 - LIVE 검색 후보 UI 및 원본 PDF 페이지 링크는 미검증/미구현이다.
-- 개인 Fork의 Preview는 MOCK 유지 예정. Git Push / Preview 검증 PENDING. Production 변경은 제외한다.
+- 개인 Fork Git Push 완료.
+- Vercel Preview 배포 Ready 및 Health·MOCK 검증 PASS.
+- 검증된 배포 커밋: 9a80bcb.
+- 개인 Fork PR #1 생성 완료(OPEN).
+- Production 변경 및 main 병합은 진행하지 않음.
 - 비밀값, 문서 원문 및 보호된 Trace URL을 공개 저장소에 포함하지 않는다.

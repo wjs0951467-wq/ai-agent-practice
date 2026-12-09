@@ -5,7 +5,7 @@
 - 실습 기간: 2026.12.08 ~ 2026.12.09
 - 서비스명: My Safety AI Assistant
 - 개발 브랜치: day1-ui
-- 상태: 로컬 개발·회귀 검증·3종 LIVE 부분 기준선 완료 / 추가 평가 기록 및 Preview 배포 예정
+- 상태: 로컬 개발·회귀 검증·3종 LIVE 부분 기준선·Vercel Preview 배포 및 PR 생성 완료
 
 ## 1. 서비스 목적 및 대상 사용자
 
@@ -40,7 +40,7 @@ React 질문 → FastAPI LIVE 인증 및 실행 제어 → LangGraph Route → �
 
 ### 관측 및 환경 분리
 
-LangSmith를 활용해 노드 실행 경로, 모델 호출, 토큰 및 시간을 분석한다. Local MOCK은 외부 모델 호출 없이 계약과 UI를 검증하며, Local LIVE는 개인 PostgreSQL과 실제 모델을 사용한다. Vercel Preview는 MOCK 모드 유지 예정이며 Production 변경은 이번 장의 범위에서 제외한다.
+LangSmith를 활용해 노드 실행 경로, 모델 호출, 토큰 및 시간을 분석한다. Local MOCK은 외부 모델 호출 없이 계약과 UI를 검증하며, Local LIVE는 개인 PostgreSQL과 실제 모델을 사용한다. Vercel Preview는 MOCK 모드로 배포 및 검증을 완료하였으며 Production 변경은 이번 장의 범위에서 제외한다.
 
 ## 4. 직접 구현 및 수정한 기능
 
@@ -285,16 +285,44 @@ MOCK 자동 추적 및 선정한 LIVE 3건의 Trace를 확인하였다. API 응�
 
 | 항목 | 상태 |
 |---|---|
-| 개인 GitHub Fork / 브랜치 | 개인 Fork / day1-ui |
+| 개인 GitHub Fork | 사용 |
+| 작업 브랜치 | day1-ui |
 | 백엔드 개발 커밋 | 7215261 |
-| UI 및 평가 산출물 커밋 | 96cd384 |
-| 3종 질문 추가 평가 기록 커밋 | PENDING |
-| Git Push / Preview URL | PENDING |
-| Preview Ready / Health / MOCK | PENDING |
-| Production 변경 | 이번 실습 범위에서 제외 |
+| UI 및 포트폴리오 커밋 | 96cd384 |
+| 3종 LIVE 기준선 평가 커밋 | 9a80bcb |
+| Git Push | PASS |
+| Vercel Preview | Ready |
+| 검증된 배포 커밋 | 9a80bcb |
+| 배포 소요 시간 | 16초 |
+| Preview Health | PASS |
+| Preview MOCK UI | HTTP 200 PASS |
+| Preview Embedding Calls | 0 |
+| Preview LLM Calls | 0 |
+| Pull Request | #1 OPEN |
+| Merge State | CLEAN |
+| Production 변경 | 없음 |
 
-Local LIVE는 개인 PostgreSQL로 제한하고 공개 Preview는 MOCK을 유지한다. API Key, 인증 토큰, DB 비밀번호, 원본 PDF 및 보호된 Trace URL은 저장소에 포함하지 않는다. 기존 비밀값 직접 노출 검사는 9개 파일 PASS였으며 새 평가 기록은 다시 검토한다.
+### 배포 및 개발 산출물
+
+- Preview URL:
+  https://ai-agent-practice-ioojdy0l0-kant-01.vercel.app
+
+- GitHub Pull Request:
+  https://github.com/wjs0951467-wq/ai-agent-practice/pull/1
+
+### 운영 원칙
+
+- Local LIVE는 개인 PostgreSQL 환경으로 제한한다.
+- Vercel Preview는 MOCK 모드를 유지한다.
+- Production 변경 및 main 병합은 진행하지 않는다.
+- API Key, DB 비밀번호, 인증 토큰, 원본 PDF 및
+  보호된 Trace URL은 공개 저장소에 포함하지 않는다.
+
+Preview 검증은 MOCK 서비스의 정상 배포를 확인한 결과이며,
+Vercel에서 실제 PostgreSQL LIVE 검색이 가능함을 의미하지 않는다.
 
 ## 13. Chapter 01 성과 요약
 
-개인 PostgreSQL 기반 RAG 적재·검색 경로를 구현하고 PDF 품질 검사부터 실제 답변 생성, 근거 대조, 실행 추적, UI 개인화까지 연결하였다. 기존 350개 테스트와 신규 20개 테스트를 통과하고 실제 문서 3청크를 적재하였다. 자체 선정 LIVE 질문 세 유형에서 핵심 기대 행동 3/3을 충족하였으며 선정 실행의 LangSmith Trace 3/3을 확인하였다. 이후 고도화에 사용할 부분 기준선과 오류 해결 이력을 BASELINE.md에 남겼다. 전체 공통 개발셋 평가 및 Preview 배포는 아직 완료되지 않았다.
+개인 PostgreSQL 기반 RAG 적재·검색 경로를 구현하고 PDF 품질 검사부터 실제 답변 생성, 근거 대조, 실행 추적, UI 개인화까지 연결하였다. 기존 350개 테스트와 신규 20개 테스트를 통과하고 실제 문서 3청크를 적재하였다. 자체 선정 LIVE 질문 세 유형에서 핵심 기대 행동 3/3을 충족하였으며 선정 실행의 LangSmith Trace 3/3을 확인하였다. 이후 고도화에 사용할 부분 기준선과 오류 해결 이력을 BASELINE.md에 남겼다. 전체 공통 개발셋 평가는 아직 미실행 상태이며,
+Vercel Preview 배포 및 Health API, MOCK UI 검증과
+개인 GitHub Fork의 PR #1 생성을 완료하였다.
