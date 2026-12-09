@@ -160,9 +160,56 @@ HYBRID_SYSTEM = (
 def route(s: State):
     return {"route": "regulation" if is_regulation(s["question"]) else "prevention"}
 
+def retrieve_personal(s: State):
+    """Local-only legacy retrieval through the verified personal PostgreSQL role."""
+    from scripts.personal_db import connect_personal_db, search_chunk_rows
+    from psycopg import sql
+
+    # Personal schema currently contains only the legacy table and function.
+    if data_mode() != "legacy" or retrieval_rpc() != "poc_match_chunks":
+        raise ValueError("Personal RAG requires legacy poc_match_chunks")
+    if (os.getenv("ONLINE_INGEST_MODE") or "").strip():
+        raise ValueError("Personal RAG requires ONLINE_INGEST_MODE to be unset")
+
+    sent = {"db": 0}  # PostgreSQL is not an HTTP request.
+    with connect_personal_db(read_only=True) as (conn, schema):
+        # Verify the target and grants before a paid embedding request.
+        table = sql.Identifier(schema, "poc_chunks")
+        function = sql.Identifier(schema, "poc_match_chunks")
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL("SELECT id, source, page, content, embedding FROM {} LIMIT 0").format(table))
+            signature = function.as_string(conn) + "(extensions.vector,integer)"
+            cur.execute("""
+                SELECT has_function_privilege(current_user, to_regprocedure(%s), 'EXECUTE')
+            """, (signature,))
+            if cur.fetchone()[0] is not True:
+                raise RuntimeError("Personal search function unavailable or unauthorized")
+
+        from langchain_openai import OpenAIEmbeddings
+        embedder = OpenAIEmbeddings(model="text-embedding-3-small", request_timeout=LIVE_TIMEOUT_EMBED_S,
+                                    max_retries=0, check_embedding_ctx_length=False,
+                                    http_client=counted_client(sent, "embedding", LIVE_TIMEOUT_EMBED_S))
+        vector = embedder.embed_query(s["question"])
+        rows = search_chunk_rows(conn, schema, vector, match_count=4)
+
+    if not isinstance(rows, list) or any(not isinstance(r, dict) or not all(k in r for k in
+            ("id", "source", "page", "content", "similarity")) for r in rows):
+        raise ValueError("Invalid personal retrieval result")
+    return {"evidence": rows, "usage": {"embedding_calls": 1, "llm_calls": 0,
+                                        "http_requests": dict(sent), "db_sql_searches": 1}}
+
+
 def retrieve(s: State):
     if not s["live"]:
         return {"evidence": []}
+    backend = (os.getenv("RAG_DB_BACKEND") or "").strip().lower()
+    if backend in ("postgres", "personal"):
+        return retrieve_personal(s)
+    if backend not in ("", "rest"):
+        raise ValueError("RAG_DB_BACKEND must be postgres, personal or rest")
+    if os.getenv("DB_SCHEMA") or os.getenv("DB_USER"):
+        raise RuntimeError("Personal DB configured: set RAG_DB_BACKEND=postgres")
+    # Existing REST path is retained for separately approved isolated projects.
     from langchain_openai import OpenAIEmbeddings
     from supabase import create_client
     from supabase.lib.client_options import SyncClientOptions
