@@ -17,7 +17,7 @@
 - Chat Model: gpt-6-luna
 - Embedding Model: text-embedding-3-small
 - LangSmith Tracing: OFF
-- LIVE 실습: PM 승인 후 실행
+- LIVE 실습: 실행 (별도 PM 승인 및 비용 한도 기록 없음)
 
 기존 Starter Kit 가상환경을 재사용하였다.
 공식 가이드의 Python 3.12 대신 기존 Python 3.14.6을 유지하였다.
