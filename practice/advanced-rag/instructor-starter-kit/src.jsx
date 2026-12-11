@@ -269,8 +269,8 @@ function App() {
   }
 
   return (
-    <main style={{ maxWidth: 720, margin: '40px auto', padding: 24, fontFamily: 'system-ui' }}>
-      <h1>산업안전 AI — 강사용 PoC</h1>
+    <main style={{ maxWidth: 720, margin: '40px auto', padding: 24, fontFamily: 'system-ui', backgroundColor: '#eff6ff', borderRadius: 12 }}>
+      <h1 style={{ color: '#1e3a8a' }}>My Safety AI Assistant</h1>
       <p>교육용 파일럿 · 현장 안전 판단을 대체하지 않습니다.</p>
       <form onSubmit={ask}>
         <textarea required maxLength={1000} value={question} onChange={(e) => setQuestion(e.target.value)} style={{ width: '100%' }} />
@@ -297,6 +297,32 @@ function App() {
               ))}
             </p>
           )}
+          {result.ok && (
+            <section aria-label="AI 답변" style={{ background: '#fff', border: '1px solid #dbeafe', borderRadius: 8, padding: 16, marginTop: 16 }}>
+              <h2>AI 답변</h2>
+              <p>실행 모드: {result.body?.mode ?? '미확인'} · 분류: {result.body?.route ?? '미확인'}</p>
+              <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {typeof result.body?.answer === 'string' && result.body.answer.trim()
+                  ? result.body.answer
+                  : '표시할 답변이 없습니다.'}
+              </p>
+            </section>
+          )}
+          <section aria-label="검색 후보 근거" style={{ background: '#fff', border: '1px solid #dbeafe', borderRadius: 8, padding: 16, marginTop: 16 }}>
+            <h2>검색 후보 근거</h2>
+            <p style={{ fontSize: 13, color: '#475569' }}>검색 후보는 검증된 인용이나 원본 PDF 링크가 아닙니다.</p>
+            {Array.isArray(result.body?.sources) && result.body.sources.length > 0 ? (
+              <ul style={{ paddingLeft: 24, overflowWrap: 'anywhere' }}>
+                {result.body.sources.map((source, index) => (
+                  <li key={source?.id ?? index} style={{ marginBottom: 8 }}>
+                    {source?.source ?? '출처 미확인'} · 페이지 {source?.page ?? '미확인'}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>표시할 검색 후보가 없습니다.</p>
+            )}
+          </section>
           {result.body !== null && <pre id="body" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(result.body, null, 2)}</pre>}
         </section>
       )}
