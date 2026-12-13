@@ -60,16 +60,9 @@ def counted_client(counts: dict, name: str, timeout: float):
         counts[name] += 1
     return httpx.Client(timeout=httpx.Timeout(timeout), transport=_transport(), event_hooks={"request": [hook]})
 
-def message_text(msg) -> str:
-    """Answer text only. List-style content (reasoning models / Responses API) is joined from its text parts;
-    str() of such a list would leak block reprs, including reasoning blocks."""
-    content = getattr(msg, "content", "")
-    if isinstance(content, str):
-        return content
-    text = getattr(msg, "text", None)
-    if not isinstance(text, str) and callable(text):  # older langchain-core: text() method
-        text = text()
-    return str(text) if isinstance(text, str) else ""
+# Answer generation is a LangChain Expression Language chain (prompt | chat model | output parser) plus a source check.
+# message_text moved to api/rag_chain.py unchanged; the name stays importable from here.
+from api.rag_chain import CITATION_HOLD_ANSWER, build_answer_chain, check_citations, message_text  # noqa: F401,E402
 
 def chat_max_tokens() -> int:
     raw = os.getenv("CHAT_MAX_TOKENS", "").strip()
@@ -270,21 +263,13 @@ def specialist(s: State):
     sent = dict(prior.get("http_requests") or {})
     model = ChatOpenAI(model=os.environ["CHAT_MODEL"], timeout=LIVE_TIMEOUT_CHAT_S, max_retries=0, max_tokens=chat_max_tokens(),
                        http_client=counted_client(sent, "llm", LIVE_TIMEOUT_CHAT_S))
-    msg = model.invoke(build_messages(s))
-    meta = getattr(msg, "usage_metadata", None) or {}
-    rmeta = getattr(msg, "response_metadata", None) or {}
-    finish = rmeta.get("finish_reason")
-    # Chat Completions reports a cut-off answer as finish_reason "length"; the Responses API as status "incomplete".
-    incomplete = rmeta.get("status") == "incomplete"
-    reason = (rmeta.get("incomplete_details") or {}).get("reason") if incomplete else None
-    details = meta.get("output_token_details") or {}
-    answer = message_text(msg)
+    # build_messages() still decides the exact system text and human JSON; they enter the LCEL prompt as variables.
+    (_, system_text), (_, payload_json) = build_messages(s)
+    out = build_answer_chain(model).invoke({"system": system_text, "payload": payload_json})  # one model call
+    check = check_citations(out["answer"], s["evidence"])
+    answer = out["answer"] if not check["violations"] else CITATION_HOLD_ANSWER
     usage = {**prior, "llm_calls": 1, "http_requests": sent, "max_output_tokens": chat_max_tokens(),
-             "input_tokens": meta.get("input_tokens"), "output_tokens": meta.get("output_tokens"),
-             "reasoning_tokens": details.get("reasoning"),
-             "finish_reason": finish if isinstance(finish, str) else None,
-             "incomplete_reason": reason if isinstance(reason, str) else None,
-             "truncated": finish == "length" or incomplete, "empty_answer": not answer.strip()}
+             **out["usage"], "chain": "lcel", "citations": check}
     return {"answer": answer, "usage": usage}
 
 g = StateGraph(State)
@@ -388,3 +373,8 @@ except Exception as _exc:  # noqa: BLE001
 from api.crud import router as crud_router
 
 app.include_router(crud_router)
+
+# Original PDF access for citations (hash-verified allowlist; disabled unless SOURCE_PDF_DIR is set)
+from api.source_pdf import router as source_pdf_router
+
+app.include_router(source_pdf_router)

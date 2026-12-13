@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import CrudPage from './CrudPage.jsx';
 
@@ -257,6 +257,17 @@ function App() {
   const [token, setToken] = useState('');
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Original-PDF links are offered only for documents the server reports as available (hash-verified, local).
+  const [pdfAvailable, setPdfAvailable] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/source-pdf')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => { if (!cancelled && Array.isArray(b?.available)) setPdfAvailable(b.available); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   async function ask(e) {
     e.preventDefault();
@@ -310,14 +321,26 @@ function App() {
           )}
           <section aria-label="검색 후보 근거" style={{ background: '#fff', border: '1px solid #dbeafe', borderRadius: 8, padding: 16, marginTop: 16 }}>
             <h2>검색 후보 근거</h2>
-            <p style={{ fontSize: 13, color: '#475569' }}>검색 후보는 검증된 인용이나 원본 PDF 링크가 아닙니다.</p>
+            <p style={{ fontSize: 13, color: '#475569' }}>검색 후보는 검증된 인용이 아닙니다. 원본 PDF 링크는 이 서버에서 파일 해시(SHA256)가 확인된 문서에만 제공됩니다.</p>
             {Array.isArray(result.body?.sources) && result.body.sources.length > 0 ? (
               <ul style={{ paddingLeft: 24, overflowWrap: 'anywhere' }}>
-                {result.body.sources.map((source, index) => (
-                  <li key={source?.id ?? index} style={{ marginBottom: 8 }}>
-                    {source?.source ?? '출처 미확인'} · 페이지 {source?.page ?? '미확인'}
-                  </li>
-                ))}
+                {result.body.sources.map((source, index) => {
+                  const base = typeof source?.source === 'string' && pdfAvailable.includes(source.source)
+                    ? `/api/source-pdf/${encodeURIComponent(source.source)}` : null;
+                  const page = Number.isInteger(source?.page) && source.page > 0 ? source.page : null;
+                  return (
+                    <li key={source?.id ?? index} style={{ marginBottom: 8 }}>
+                      {source?.source ?? '출처 미확인'} · 페이지{' '}
+                      {base && page ? (
+                        <a href={`${base}#page=${page}`} target="_blank" rel="noopener noreferrer"
+                           title={`${source.source} ${page}쪽으로 이동`}>{page}</a>
+                      ) : (source?.page ?? '미확인')}
+                      {base && (
+                        <>{' · '}<a href={base} target="_blank" rel="noopener noreferrer">원본 PDF 열기</a></>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p>표시할 검색 후보가 없습니다.</p>
