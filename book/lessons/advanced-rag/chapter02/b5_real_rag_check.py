@@ -5,6 +5,10 @@ Usage (Starter Kit venv python):
   python b5_real_rag_check.py preflight            offline checks only (no network, no DB connection)
   python b5_real_rag_check.py run --approved       exactly one embedding request, one read-only DB search,
                                                    one LLM request (hard-capped); needs explicit approval
+  python b5_real_rag_check.py dry-run              same service path with every external boundary blocked in-process
+                                                   (psycopg connect, OpenAI HTTP, LangSmith): 0 external calls
+  add --format structured to the commands          ANSWER_FORMAT=structured: plain sequential Python path with
+                                                   the PydanticOutputParser chain; runtime spies prove which path ran
 Secrets/env values are never printed. The result JSON (contains document text) is written outside the
 repository: $B5_OUT or the system temp directory.
 """
@@ -60,6 +64,12 @@ def preflight():
         add("data_mode=legacy", idx.data_mode() == "legacy")
         add("retrieval rpc=poc_match_chunks", idx.retrieval_rpc() == "poc_match_chunks")
         add("ONLINE_INGEST_MODE unset", not (os.getenv("ONLINE_INGEST_MODE") or "").strip())
+        fmt = idx.answer_format()
+        add(f"ANSWER_FORMAT={fmt} valid", True)
+        if fmt == "structured":
+            import api.structured_rag as sr
+            add("structured path present (run_sequential, PydanticOutputParser)",
+                callable(getattr(idx, "run_sequential", None)) and type(sr.ANSWER_PARSER).__name__ == "PydanticOutputParser")
     except Exception as e:  # noqa: BLE001
         add("pipeline config import", False, type(e).__name__)
     try:
@@ -78,18 +88,34 @@ def preflight():
     return ok
 
 
-def run():
+class DryRunBlocked(RuntimeError):
+    pass
+
+
+def run(dry=False):
     import httpx
     import psycopg
     from langsmith import tracing_context
 
     import api.index as idx
 
+    dry_hits = []    # boundaries reached and blocked (the service may turn a block into an HTTP error response)
+    if dry:
+        # psycopg/libpq opens its own sockets (Python socket patches do not stop it): block the connection itself.
+        def no_db(*a, **k):
+            dry_hits.append("db")
+            raise DryRunBlocked("DRY-RUN: DB connection blocked")
+        psycopg.connect = no_db
+        psycopg.Connection.connect = classmethod(no_db)
+
     # ---------- hard caps ----------
     def capped_client(counts, name, timeout):
         counts.setdefault(name, 0)
 
         def hook(request):
+            if dry:
+                dry_hits.append(name)
+                raise DryRunBlocked(f"DRY-RUN: {name} request blocked")
             counts[name] += 1
             if counts[name] > 1:
                 raise RuntimeError(f"CAP: second {name} request blocked")
@@ -136,6 +162,34 @@ def run():
         def __init__(self, chain, invoke):
             self.chain, self.invoke = chain, invoke
 
+    # structured-mode spies: which execution path, which chain, whether PydanticOutputParser actually parsed
+    path = {"graph_invoke": 0, "run_sequential": 0, "structured_chain_built": 0, "pydantic_parse": 0, "steps": None}
+    import api.structured_rag as sr
+    real_graph, real_seq, real_ssc = idx.graph, idx.run_sequential, sr.build_structured_chain
+
+    class _GraphSpy:
+        def invoke(self, *a, **k):
+            path["graph_invoke"] += 1
+            return real_graph.invoke(*a, **k)
+
+    def seq_spy(*a, **k):
+        path["run_sequential"] += 1
+        return real_seq(*a, **k)
+
+    def ssc_spy(model, strategy="prompt_json"):
+        chain = real_ssc(model, strategy)
+        path["structured_chain_built"] += 1
+        path["steps"] = [type(x).__name__ for x in getattr(chain, "bound", chain).steps]
+        return chain
+    parser_cls = type(sr.ANSWER_PARSER)
+    real_parse = parser_cls.parse
+
+    def parse_spy(self, text):
+        path["pydantic_parse"] += 1
+        return real_parse(self, text)
+    idx.graph, idx.run_sequential, sr.build_structured_chain = _GraphSpy(), seq_spy, ssc_spy
+    parser_cls.parse = parse_spy
+
     token = secrets.token_urlsafe(24)  # process-only gate credential; never printed or stored
     os.environ["POC_TOKEN"], os.environ["LIVE_ENABLED"] = token, "1"
     out = {"question": QUESTION}
@@ -143,19 +197,28 @@ def run():
         with tracing_context(enabled=False):
             resp = TestClient(idx.app).post("/api/query", json={"question": QUESTION, "live": True},
                                             headers={"Authorization": "Bearer " + token})
+        if dry:
+            raise DryRunBlocked(f"HTTP {resp.status_code}")
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code}")
         result = resp.json()
     except Exception as e:  # noqa: BLE001
+        if dry:
+            ok = bool(dry_hits) and not stmts
+            print("DRY-RUN:", "PASS" if ok else "FAIL", "| blocked boundaries:", dry_hits, "| outcome:", str(e)[:40],
+                  "| DB statements:", len(stmts), "| execution path:", path)
+            return 0 if ok else 1
         tb = e.__traceback__
         while tb is not None and tb.tb_next is not None:
             tb = tb.tb_next
         where = f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}" if tb else "?"
         print("RUN: FAIL error_type=", type(e).__name__, "where=", where)
         print("DB statements executed:", [s["kind"] for s in stmts])
+        print("execution path:", path)
         return 1
     finally:
         psycopg.Cursor.execute = orig_execute
+        parser_cls.parse = real_parse
 
     usage = result.get("usage") or {}
     evidence = result.get("sources") or []        # API response sources (id, source, page, similarity)
@@ -167,14 +230,18 @@ def run():
         "evidence": evidence,
         "usage": usage,
         "chain_runs": chain_runs,
+        "execution_path": path,
         "db_statements": stmts,
     })
-    (SCRATCH / "b5_result_lcel.json").write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    name = "b5_result_structured.json" if idx.answer_format() == "structured" else "b5_result_lcel.json"
+    (SCRATCH / name).write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
     print("route:", result.get("route"))
     print("usage:", json.dumps({k: usage.get(k) for k in (
         "embedding_calls", "llm_calls", "http_requests", "input_tokens", "output_tokens", "reasoning_tokens",
-        "finish_reason", "truncated", "empty_answer", "db_sql_searches", "chain", "citations")}, ensure_ascii=False))
+        "finish_reason", "truncated", "empty_answer", "db_sql_searches", "chain", "citations", "execution",
+        "structured", "usage_reported")}, ensure_ascii=False))
+    print("execution path:", path)
     print("response keys:", sorted(result), "mode:", result.get("mode"))
     print("LCEL chain invocations:", chain_runs)
     print("DB statements:", [("SEARCH" if s["search"] else s["kind"]) for s in stmts])
@@ -188,8 +255,12 @@ def run():
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "preflight"
+    if "--format" in sys.argv:
+        os.environ["ANSWER_FORMAT"] = sys.argv[sys.argv.index("--format") + 1]   # process only
     if mode == "preflight":
         sys.exit(0 if preflight() else 2)
+    if mode == "dry-run":
+        sys.exit(run(dry=True) if preflight() else 2)
     if mode == "run":
         if "--approved" not in sys.argv:
             sys.exit("RUN: HOLD (external calls require explicit approval: --approved); no call made")

@@ -251,6 +251,25 @@ function AgentPanel() {
   );
 }
 
+// Original PDF from private Storage: the server returns a short-lived signed URL only with a valid token.
+// A blank tab is opened synchronously (popup blockers), then pointed at the URL; on failure it is closed.
+async function openSignedPdf(name, page, token) {
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  try {
+    const res = await fetch(`/api/source-pdf-url/${encodeURIComponent(name)}?page=${page}`, {
+      headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', referrerPolicy: 'no-referrer',
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || typeof body?.url !== 'string') throw new Error(`HTTP ${res.status}`);
+    if (tab) tab.location.replace(body.url);
+    return null;
+  } catch (err) {
+    if (tab) tab.close();
+    return `원본 PDF를 열 수 없습니다 (${err.message}).`;
+  }
+}
+
 function App() {
   const [question, setQuestion] = useState('');
   const [live, setLive] = useState(false);
@@ -259,12 +278,22 @@ function App() {
   const [busy, setBusy] = useState(false);
   // Original-PDF links are offered only for documents the server reports as available (hash-verified, local).
   const [pdfAvailable, setPdfAvailable] = useState([]);
+  // Signed-URL access (private Storage). enabled=false unless the server is configured; then no button is shown.
+  const [storagePdf, setStoragePdf] = useState({ enabled: false, available: [] });
+  const [pdfToken, setPdfToken] = useState('');
+  const [pdfError, setPdfError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     fetch('/api/source-pdf')
       .then((r) => (r.ok ? r.json() : null))
       .then((b) => { if (!cancelled && Array.isArray(b?.available)) setPdfAvailable(b.available); })
+      .catch(() => {});
+    fetch('/api/source-pdf-url')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => {
+        if (!cancelled && b?.enabled === true && Array.isArray(b.available)) setStoragePdf({ enabled: true, available: b.available });
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
@@ -322,12 +351,21 @@ function App() {
           <section aria-label="검색 후보 근거" style={{ background: '#fff', border: '1px solid #dbeafe', borderRadius: 8, padding: 16, marginTop: 16 }}>
             <h2>검색 후보 근거</h2>
             <p style={{ fontSize: 13, color: '#475569' }}>검색 후보는 검증된 인용이 아닙니다. 원본 PDF 링크는 이 서버에서 파일 해시(SHA256)가 확인된 문서에만 제공됩니다.</p>
+            {storagePdf.enabled && (
+              <p>
+                <input id="pdf-token" type="password" placeholder="원본 PDF 토큰" value={pdfToken}
+                       onChange={(e) => setPdfToken(e.target.value)} />
+                {pdfError && <span id="pdf-error" role="alert" style={{ color: '#991b1b', marginLeft: 8 }}>{pdfError}</span>}
+              </p>
+            )}
             {Array.isArray(result.body?.sources) && result.body.sources.length > 0 ? (
               <ul style={{ paddingLeft: 24, overflowWrap: 'anywhere' }}>
                 {result.body.sources.map((source, index) => {
                   const base = typeof source?.source === 'string' && pdfAvailable.includes(source.source)
                     ? `/api/source-pdf/${encodeURIComponent(source.source)}` : null;
                   const page = Number.isInteger(source?.page) && source.page > 0 ? source.page : null;
+                  const signed = !base && page && storagePdf.enabled && typeof source?.source === 'string'
+                    && storagePdf.available.includes(source.source);
                   return (
                     <li key={source?.id ?? index} style={{ marginBottom: 8 }}>
                       {source?.source ?? '출처 미확인'} · 페이지{' '}
@@ -337,6 +375,11 @@ function App() {
                       ) : (source?.page ?? '미확인')}
                       {base && (
                         <>{' · '}<a href={base} target="_blank" rel="noopener noreferrer">원본 PDF 열기</a></>
+                      )}
+                      {signed && (
+                        <>{' · '}<button type="button" className="signed-pdf" disabled={!pdfToken}
+                          onClick={async () => setPdfError((await openSignedPdf(source.source, page, pdfToken)) ?? '')}>
+                          원본 PDF {page}쪽 열기(서명 URL)</button></>
                       )}
                     </li>
                   );

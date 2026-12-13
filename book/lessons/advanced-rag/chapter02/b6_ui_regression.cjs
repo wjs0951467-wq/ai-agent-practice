@@ -173,6 +173,66 @@ const json = (route, status, body, headers = {}) =>
     return '미제공 문서 및 available=[] 에서 링크 0건 (텍스트 출처·페이지는 유지)';
   });
 
+  // ---- T3e signed-URL button (private Storage) with in-browser fakes only: no Storage, no bucket, no upload.
+  await check('T3e', '서명 URL 버튼(MOCK): 토큰 없으면 비활성 · Bearer 전송 · 새 탭 #page=3 · 401 오류 표시', async () => {
+    const PDF_TOKEN = 'fixture-pdf-token';
+    const seenAuth = [];
+    let reply = 'ok';
+    await page.route('**/api/source-pdf', (route) => json(route, 200, { available: [] }));
+    await page.route('**/api/source-pdf-url', (route) => json(route, 200, { enabled: true, available: ['D18.pdf'] }));
+    await page.route('**/api/source-pdf-url/*', (route) => {
+      const req = route.request();
+      const u = new URL(req.url());
+      seenAuth.push(req.headers()['authorization'] || '');
+      if (reply !== 'ok' || req.headers()['authorization'] !== 'Bearer ' + PDF_TOKEN) return json(route, 401, { detail: 'unauthorized' });
+      const pg = u.searchParams.get('page');
+      return json(route, 200, { url: `${BASE}/__signed/D18.pdf?token=fake#page=${pg}`, page: Number(pg), expires_in: 120 },
+        { 'Cache-Control': 'no-store' });
+    });
+    // the popup is a new page: serve the fake signed object at context level (local host only)
+    await ctx.route('**/__signed/**', (route) => route.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF\n' }));
+    await page.route('**/api/query', (route) => json(route, 200, {
+      mode: 'LIVE', route: 'prevention', answer: 'x', sources: [{ id: 'X:3:0', source: 'D18.pdf', page: 3, similarity: 0.5 }], usage: {} }));
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('main > form textarea').fill('x');
+    await page.getByRole('button', { name: '질문', exact: true }).click();
+    const list = page.getByRole('region', { name: '검색 후보 근거' });
+    await list.getByText('D18.pdf · 페이지 3').waitFor({ timeout: 5000 });
+    const btn = list.locator('button.signed-pdf');
+    if ((await btn.count()) !== 1) throw new Error('signed button count=' + (await btn.count()));
+    if ((await list.locator('a').count()) !== 0) throw new Error('local link shown although available=[]');
+    if (!(await btn.isDisabled())) throw new Error('enabled without token');
+    // (1) success: Bearer header sent, new tab ends at the signed URL with #page=3
+    await page.locator('#pdf-token').fill(PDF_TOKEN);
+    if (await btn.isDisabled()) throw new Error('disabled with token');
+    const popupPromise = ctx.waitForEvent('page', { timeout: 10000 });
+    await btn.click();
+    const popup = await popupPromise;
+    await popup.waitForURL(/\/__signed\/D18\.pdf/, { timeout: 10000 });
+    const url = popup.url();
+    await popup.close();
+    if (!url.endsWith('#page=3')) throw new Error('popup url=' + url);
+    if (seenAuth[0] !== 'Bearer ' + PDF_TOKEN) throw new Error('authorization header not sent');
+    if ((await page.locator('#pdf-error').count()) !== 0) throw new Error('error shown on success');
+    // (2) refusal: 401 -> blank tab closed, alert shown
+    reply = 'deny';
+    const pagesBefore = ctx.pages().length;
+    await btn.click();
+    await page.locator('#pdf-error').waitFor({ timeout: 5000 });
+    const err = await page.locator('#pdf-error').innerText();
+    if (!err.includes('HTTP 401')) throw new Error('error=' + err);
+    await page.waitForTimeout(300);
+    if (ctx.pages().length !== pagesBefore) throw new Error('blank tab left open after refusal');
+    await ctx.unroute('**/__signed/**');
+    await page.unroute('**/api/source-pdf-url/*');
+    await page.unroute('**/api/source-pdf-url');
+    await page.unroute('**/api/source-pdf');
+    await page.unroute('**/api/query');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('main > form textarea').fill('안전대 착용 전 점검사항은 무엇인가요?');
+    return `토큰 없음=비활성, Bearer 전송 ${seenAuth.length}회, 새 탭=${url.replace(BASE, '')}, 401→"${err}"`;
+  });
+
   // ---- T4 error handling
   await check('T4', '오류 표시: HTTP 503(JSON) / 502(non-JSON) / 네트워크 실패', async () => {
     await page.unroute('**/api/query');

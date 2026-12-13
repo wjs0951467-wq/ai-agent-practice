@@ -120,6 +120,17 @@ def retrieval_rpc() -> str:
 DATA_MODES = ("legacy", "hybrid")
 HYBRID_RPC = "poc_match_active_chunks_multi"
 
+# Answer format (Chapter 02 / B5). text (default): the LIVE-verified text chain, unchanged. structured: the official
+# Chapter 02 contract (PydanticOutputParser RagAnswer + source contract, api/structured_rag.py), still one model call.
+# Checked before any provider call; an unknown value fails closed (503).
+ANSWER_FORMATS = ("text", "structured")
+
+def answer_format() -> str:
+    value = (os.getenv("ANSWER_FORMAT") or "text").strip().lower()
+    if value not in ANSWER_FORMATS:
+        raise ValueError("ANSWER_FORMAT must be text or structured")
+    return value
+
 def data_mode() -> str:
     mode = (os.getenv("RAG_DATA_MODE") or "").strip().lower()
     if mode and mode not in DATA_MODES:
@@ -195,6 +206,7 @@ def retrieve_personal(s: State):
 def retrieve(s: State):
     if not s["live"]:
         return {"evidence": []}
+    answer_format()  # misconfiguration fails before the paid embedding request
     backend = (os.getenv("RAG_DB_BACKEND") or "").strip().lower()
     if backend in ("postgres", "personal"):
         return retrieve_personal(s)
@@ -265,6 +277,15 @@ def specialist(s: State):
                        http_client=counted_client(sent, "llm", LIVE_TIMEOUT_CHAT_S))
     # build_messages() still decides the exact system text and human JSON; they enter the LCEL prompt as variables.
     (_, system_text), (_, payload_json) = build_messages(s)
+    if answer_format() == "structured":
+        from api.structured_rag import generate_structured_answer
+        res = generate_structured_answer(system_text, payload_json, s["evidence"], model)  # one model call
+        usage = {**prior, "llm_calls": 1, "http_requests": sent, "max_output_tokens": chat_max_tokens(),
+                 **res["usage"], "empty_answer": res["validation"].get("error") == "EMPTY_RESPONSE",
+                 "incomplete_reason": None, "chain": "lcel-structured",
+                 "citations": {"cited_ids": res["cited_ids"], "violations": res["validation"].get("violations", [])},
+                 "structured": {"abstained": res["abstained"], "validation": res["validation"]}}
+        return {"answer": res["answer"], "usage": usage}
     out = build_answer_chain(model).invoke({"system": system_text, "payload": payload_json})  # one model call
     check = check_citations(out["answer"], s["evidence"])
     answer = out["answer"] if not check["violations"] else CITATION_HOLD_ANSWER
@@ -284,6 +305,16 @@ g.add_edge("regulation", END)
 g.add_edge("prevention", END)
 graph = g.compile()
 
+def run_sequential(question: str, live: bool) -> dict:
+    """Official Chapter 02 shape: plain sequential Python, no graph. The SAME node functions run in the same order
+    (route -> retrieve -> specialist) and their outputs are merged into one state dict, as the graph would.
+    Used for LIVE requests when ANSWER_FORMAT=structured; the default text mode keeps graph.invoke."""
+    state: dict = {"question": question, "live": live}
+    for step in (route, retrieve, specialist):
+        state.update(step(state))
+    state.setdefault("usage", {})["execution"] = "sequential-python"
+    return state
+
 @app.get("/api/health")
 def health():
     return {"status":"ok","mode":"instructor-poc"}
@@ -297,7 +328,10 @@ def query(body: Query, authorization: str = Header(default="")):
         if not take_live_slot():  # checked after authorization, before any provider call
             raise HTTPException(429, "LIVE request limit for this process reached (LIVE_MAX_REQUESTS)")
     try:
-        result = graph.invoke({"question":body.question,"live":body.live}, config={"recursion_limit":8})
+        if body.live and answer_format() == "structured":   # bad ANSWER_FORMAT -> 503 before any provider call
+            result = run_sequential(body.question, True)
+        else:
+            result = graph.invoke({"question":body.question,"live":body.live}, config={"recursion_limit":8})
         evidence = result.get("evidence", [])
         out = {"mode":"LIVE" if body.live else "MOCK","route":result["route"],"answer":result["answer"],
                "sources":[{"id":r["id"],"source":r["source"],"page":r["page"],"similarity":r.get("similarity"),
@@ -378,3 +412,8 @@ app.include_router(crud_router)
 from api.source_pdf import router as source_pdf_router
 
 app.include_router(source_pdf_router)
+
+# Original PDF from a private Storage bucket via short-lived signed URLs (fail-closed 503 unless configured)
+from api.source_pdf_storage import router as source_pdf_storage_router
+
+app.include_router(source_pdf_storage_router)
