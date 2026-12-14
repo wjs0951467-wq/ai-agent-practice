@@ -16,3 +16,8 @@ dist/
 
 # Local API request payload
 /body.json
+
+# Lesson 17.5 local LIVE outputs (sanitized copies live in benchmarks/results/)
+benchmarks/*.json
+benchmarks/*.txt
+benchmarks/*.bak
