@@ -961,4 +961,266 @@ REVOKE ALL ON <schema>.crud_test FROM PUBLIC, anon, authenticated;
 
 판정 표시 원칙: 이 문서의 과거 FAIL·PARTIAL·HOLD·NOT_RUN 기록은 당시 이력으로 보존한다. 현재 최종 상태는 [CHAPTER02_FINAL_COMPLETION_AUDIT.md](CHAPTER02_FINAL_COMPLETION_AUDIT.md) 16절이 우선한다. 이 절 작성 시점에는 커밋·배포 전이며, 배포 결과는 별도 보고로 남긴다(문서 갱신만을 위한 재배포는 하지 않는다).
 
+## 13. 선택 심화: 모델 비교·비용 분석·Ollama (2026-12-13, 기준 커밋 97d83a3)
+
+> 이력 기록. 이 절의 `gpt-6.1-terra` 선정은 15절에서 정정되었고, 현재 유효한 판정은 16절이다.
+
+범위: 남은 선택 심화 3가지만 다룬다. 서비스 API·운영 프롬프트·`ANSWER_FORMAT` 기본값·검색 파이프라인은 바꾸지 않았다. 이번 단계의 외부 호출: 모델 0, 임베딩 0, DB 0, LangSmith 0, Storage 0, 모델 목록 조회 0. 웹 문서(공식 가격·모델·Ollama 페이지) 조회만 했다.
+
+### 13.1 비교 대상 선정
+
+| 구분 | 모델 ID | 선정 근거 | 호출 승인 |
+|---|---|---|---|
+| 기존 API 모델 | `gpt-6-luna` (`CHAT_MODEL`) | 기존 실측 모델. 12.1 structured 실측 기록 재사용 | 기존 기록만 사용. 같은 하네스 재측정은 미승인 |
+| 비교 API 모델 | `gpt-6.1-terra` | 같은 제공자의 바로 위 등급. 공식 페이지에 Structured Outputs·function calling 표기, 공식 단가 확인 | **미승인** |
+| Ollama 로컬 모델 | `qwen2.5:7b` | 라이브러리 설명에 한국어 명시, JSON 구조화 출력 언급, 4.7GB로 VRAM 8GB에 적재 가능 | **미승인**(설치·다운로드 필요) |
+
+다른 후보: `exaone3.5:7.8b`(4.8GB, 한국어·영어 이중 언어 명시, tools 표기 없음), `qwen3:8b`(5.2GB, thinking 출력이 JSON 계약과 충돌할 수 있음), `gemma3:4b`(3.4GB, 한국어 미명시), `llama3.2:3b`(2.0GB, 공식 지원 언어에 한국어 없음). 여러 모델을 설치하지 않기 위해 1종만 선정했다. 계정에서 `gpt-6.1-terra`를 실제로 쓸 수 있는지는 확인하지 않았다(모델 조회도 API 키 사용이라 하지 않음).
+
+### 13.2 공식 단가 (확인일 2026-12-13)
+
+출처: [OpenAI API Pricing](https://developers.openai.com/api/docs/pricing), 모델 페이지 `developers.openai.com/api/docs/models/<id>`, [Reasoning 가이드](https://developers.openai.com/api/docs/guides/reasoning). Standard, 272K 이하 입력, USD per 1M tokens.
+
+| 모델 | 입력 | 캐시 입력 | 출력 | 비고 |
+|---|---:|---:|---:|---|
+| `gpt-6-luna` | 0.10 | 0.01 | 0.50 | 캐시 쓰기 0.125. Batch·Flex 50% |
+| `gpt-6.1-terra` | 1.00 | 0.05 | 5.00 | 캐시 쓰기 1.25. Batch·Flex 50% |
+| `text-embedding-3-small` | 0.02 | — | — | 임베딩 |
+
+- 추론 토큰: "billed as output tokens"(Reasoning 가이드). 사용량의 `output_tokens`에 이미 포함되므로 비용 계산에서 다시 더하지 않는다.
+- 캐시: 기존 기록에는 캐시 토큰 수가 없어 모두 비캐시 입력으로 계산했다(상한값).
+- 272K 초과 입력은 입력·캐시 2배, 출력 1.5배(이 실험과 무관).
+- 기존 `agentic/harness.py`의 NOT_VERIFIED 참고 단가는 사용하지 않았다(값은 공식 단가와 같지만 출처가 다르다. 서비스 코드는 범위 밖이라 수정하지 않음).
+
+### 13.3 기존 실측 비용 (공식 단가, `model_compare.py cost`, 호출 0)
+
+| 기록 | 호출 | 입력 | 출력 | 비용 (USD) |
+|---|---:|---:|---:|---:|
+| 5.1 Invoke | 1 | 54 | 15 | 0.0000129 |
+| 5.3 Async 개선 후 | 6 | 312 | 239 | 0.0001507 |
+| 5.5 Streaming usage | 1 | 52 | 38 | 0.0000242 |
+| 5.6 Streaming 구조화 | 1 | 103 | 70 | 0.0000453 |
+| 6 Tool 요청 / ToolMessage | 2 | 247 | 63 | 0.0000562 |
+| B2 strict (사용자 제공) | 1 | 135 | 79 | 0.0000530 |
+| B5 text 통합 전 / 후 | 2 | 2,738 | 1,032 | 0.0007898 |
+| B5 structured | 1 | 1,488 | 636 | 0.0004668 |
+| Prompt V1 / V2 | 2 | 2,881 | 1,197 | 0.0008866 |
+| 합계(입력·출력 구분 기록) | 17 | | | **0.0024855** |
+
+- 제외(입력·출력 구분 없음): 5.2 Invoke·Batch·Async 개선 전(합계 1,400 토큰). 입력·출력 비율을 모르므로 비용을 기록하지 않는다.
+- 임베딩 비용: B5 질의 임베딩 토큰 수가 기록되지 않아 HOLD(단가는 확인됨).
+- 실제 청구 총액이 아니라 기록된 사용량에 공식 단가를 곱한 값이다.
+
+### 13.4 실험 조건 (같게 유지 / 다른 점)
+
+같음: 질문, 저장된 B5 근거 3건(DB·임베딩 재사용 없음, 저장소 밖 파일), 서비스 `build_messages`가 만든 시스템 프롬프트·payload, `generate_structured_answer`(PydanticOutputParser + 출처 계약, prompt_json 전략), `max_tokens` 2000, temperature 미지정, 재시도 0, fallback 없음, 평가기 `prompt_eval.score`(14항목), 요청 1회 상한.
+
+| 항목 | API 모델 | Ollama |
+|---|---|---|
+| 엔드포인트 | api.openai.com Chat Completions | 127.0.0.1:11434 OpenAI 호환 `/v1` (기존 `local_chat_model` 어댑터) |
+| 제한 시간 | 20초(서비스 값) | 60초(기존 어댑터 값). 모델은 별도 로드 요청으로 먼저 적재 |
+| temperature 기본값 | 모델 기본값 | Ollama 모델 기본값(API와 다를 수 있음) |
+| 토크나이저 | 제공자별 | 모델별. 토큰 수는 모델 간 직접 비교 불가 |
+| 추론 토큰 | 보고됨(`reasoning_tokens`) | 보고 없음 |
+| 구조화 출력 | 프롬프트 JSON + PydanticOutputParser (양쪽 동일. 네이티브 json_schema는 사용하지 않음) | 같음 |
+| Tool Calling | 측정하지 않음(문서 표기만) | 측정하지 않음 |
+
+### 13.5 PC 자원 점검 (2026-12-13)
+
+| 항목 | 값 |
+|---|---|
+| 운영체제 | Windows 11 Pro 10.0.26300 |
+| CPU | Intel Core Ultra 9 275HX (24코어) |
+| RAM | 31.4 GB, 점검 시 사용 가능 8.6 GB |
+| GPU / VRAM | NVIDIA GeForce RTX 5060 Laptop, 8,151 MiB(점검 시 사용 0 MiB), 드라이버 616.56 (Ollama 요구 551.61 이상 충족) |
+| 디스크 | C: 여유 688.4 GB / 951.5 GB |
+| Ollama | 미설치(PATH·기본 설치 폴더 없음, 11434 포트 닫힘) |
+| 기존 로컬 모델 | 없음(`%USERPROFILE%\.ollama` 없음) |
+
+Ollama Windows 요구사항(공식 문서): Windows 10 22H2 이상, NVIDIA 드라이버 551.61 이상, 설치 공간 4GB 이상, 관리자 권한 없이 사용자 계정에 설치, 모델 저장 `%HOMEPATH%\.ollama`, API `http://localhost:11434`. 설치 파일 크기와 현재 버전은 공식 페이지에 표시되지 않았다.
+
+### 13.6 준비 상태와 결과표
+
+구현: `model_compare.py`(plan·cost·preflight·run), 테스트 `test_model_compare.py`(10, 오프라인: 공식 단가 계산·추론 토큰 중복 없음, 대상 제한, 승인 없으면 호출 0, 요청 1회 상한·다른 호스트 차단, 서비스 입력과 동일한 요청 본문, 잘못된 출력 기록, Ollama 루프백·자원 측정). Chapter 02 59 passed(49 + 10), unittest 59 OK. Preflight(모델 호출 0): api-base PASS, api-compare PASS, ollama HOLD(미설치).
+
+| 지표 | 기존 API 모델 | 비교 API 모델 | Ollama 모델 |
+|---|---|---|---|
+| 모델 ID | `gpt-6-luna` | `gpt-6.1-terra` | `qwen2.5:7b` |
+| 근거 커버리지 | 12/14 (12.1 기록) | NOT_RUN | NOT_RUN |
+| 사실 정확성 | 근거에 없는 수치 0 | NOT_RUN | NOT_RUN |
+| 출처 검증 | PASS (정답 3쪽) | NOT_RUN | NOT_RUN |
+| 구조화 출력 | PASS (PydanticOutputParser) | NOT_RUN | NOT_RUN |
+| 입력 토큰 | 1,488 | NOT_RUN | NOT_RUN |
+| 출력 토큰 | 636 (추론 145 포함) | NOT_RUN | NOT_RUN |
+| 응답 시간 | 기록 없음 | NOT_RUN | NOT_RUN |
+| 요청당 API 비용 | 0.0004668 USD (실측 사용량 × 공식 단가) | 예상 0.004668 USD (Luna 토큰 수 가정), 최대 0.012 USD | 과금 없음(전력·하드웨어 사용) |
+| 100건 기준 | 0.0467 USD (같은 사용량 가정) | 예상 0.467 USD | — |
+| RAM/VRAM | 해당 없음 | 해당 없음 | NOT_RUN |
+| Tool Calling | 지원 표기 + 6절 LIVE | 지원 표기(Responses API 필요), 미측정 | tools 표기, 미측정 |
+| 최종 판정 | 기록 기반 PASS (질문 1건) | HOLD (호출 미승인) | HOLD (설치·다운로드 미승인) |
+
+예상 비용은 실측이 아니다. 모델마다 토크나이저와 추론 길이가 달라 실제 값은 실행 후에만 알 수 있다.
+
+### 13.7 실행에 필요한 승인 (미실행)
+
+| 작업 | 정확한 범위 | 최대 비용·자원 | 실행 명령 (chapter02, Starter Kit venv) |
+|---|---|---|---|
+| 비교 API 모델 호출 | `gpt-6.1-terra` 1회, 임베딩·DB·LangSmith 0, 재시도 0 | 최대 0.012 USD (입력 2,000·출력 2,000 상한 가정) | `python model_compare.py run --approved --target api-compare --model gpt-6.1-terra --evidence <저장소 밖 b5_evidence.json>` |
+| (선택) 기존 모델 같은 하네스 재측정 | `gpt-6-luna` 1회. 응답 시간 기록 없음 보완, 입력 1,488 재현 확인 | 최대 0.0012 USD | `... run --approved --target api-base --evidence <같은 파일>` |
+| Ollama 설치 | `https://ollama.com/download/OllamaSetup.exe`, 사용자 계정 설치(관리자 불필요), 4GB 이상 공간 | 디스크 4GB 이상 | 설치 후 `ollama --version` |
+| 모델 다운로드 | `ollama pull qwen2.5:7b` 1종 | 4.7GB | — |
+| 로컬 실행 | 127.0.0.1에서 1회 + 로드 요청 1회 | 외부 과금 0 | `... run --approved --target ollama --model qwen2.5:7b --evidence <같은 파일>` |
+| 실행 후 정리 | 이번 실험으로 시작한 Ollama 서버·모델 언로드(`ollama stop qwen2.5:7b`, 서버 종료) | — | 설치 프로그램은 로그인 시 자동 실행이 기본이므로 유지 여부를 함께 결정 |
+
+## 14. 선택 심화 실측: 세 모델 비교 (2026-12-13~14, 사용자 승인)
+
+> 이력 기록. Luna·Ollama 실측값은 유효하다. Terra 열(403)은 모델 선정 오류 이력이며 비교 결과가 아니다(15절). 현재 유효한 판정은 16절이다.
+
+승인 범위: `gpt-6.1-terra` 최대 1회, `gpt-6-luna` 최대 1회, API 비용 상한 합계 0.0132 USD, 임베딩·DB·LangSmith 0, 재시도·fallback 0. Ollama 공식 설치, `qwen2.5:7b` 1종 다운로드, localhost 적재·질의 1회. 13절의 준비 내용은 그대로이며 이 절은 실측 결과만 추가한다.
+
+### 14.1 실행 전 확인
+
+- 공식 단가 재확인(2026-12-13, developers.openai.com/api/docs/pricing): `gpt-6-luna` 0.10 / 0.50, `gpt-6.1-terra` 1.00 / 5.00 USD per 1M(입력/출력). 두 모델 페이지 모두 `/v1/chat/completions` Supported.
+- 비용 가드(`--max-usd`, 이번에 추가): 입력 2,000·출력 2,000 상한 기준 최악 비용 Luna 0.0012, Terra 0.012 USD → 승인 상한 이내라 호출. 출력 상한에는 추론 토큰이 포함된다(OpenAI Reasoning 가이드).
+- 메모리: 실행 직전 RAM 여유 9.7 GB, VRAM 여유 7,879 MiB → 진행.
+
+### 14.2 실행 결과
+
+| 지표 | 기존 API 모델 | 비교 API 모델 | Ollama 모델 |
+|---|---|---|---|
+| 모델 ID | `gpt-6-luna` | `gpt-6.1-terra` | `qwen2.5:7b` (Q4_K_M, 7.6B) |
+| 요청 | 1회 성공 | 1회, **HTTP 403 `PermissionDeniedError`** | 적재 1회 + 질의 1회 성공 |
+| 구조화 출력(Pydantic 스키마) | PASS | NOT_RUN | PASS |
+| 출처 계약 | PASS (정답 3쪽 청크) | NOT_RUN | **FAIL: `UNKNOWN_SOURCE_ID`** (근거에 없는 ID 인용) → 계약에 따라 보류 응답 |
+| 공통 응답 계약 | 유지 (finish `stop`, 잘림 없음) | NOT_RUN | 유지(보류로 처리, finish `stop`, 잘림 없음) |
+| 근거 커버리지(전달된 답변) | 11/14 (0.786) | NOT_RUN | 0/14 (보류 응답). 모델 원문 답변의 커버리지는 NOT_AVAILABLE(계약이 원문을 보존하지 않음) |
+| 죔줄 재봉상태 | 포함 | NOT_RUN | NOT_AVAILABLE |
+| 사실 정확성(근거에 없는 수치) | 0 | NOT_RUN | NOT_AVAILABLE |
+| 입력 / 출력 / 추론 토큰 | 1,488 / 506 / 94 | NOT_AVAILABLE | 1,710 / 179 / 보고 없음(NOT_AVAILABLE) |
+| 전체 응답 시간 | 4.50초 | 0.61초(거부 응답) | 41.28초(모델 적재 후 질의) |
+| 모델 로딩 시간 | 해당 없음 | 해당 없음 | 21.85초(적재 요청, 서버 로그) |
+| 생성 시간·처리량 | 112.5 출력 토큰/초(전체 요청 기준) | NOT_RUN | 생성 4.81초, 37.0 토큰/초(서버 로그). 프롬프트 처리 36.40초(47.0 토큰/초) |
+| 요청당 API 비용 | **0.0004018 USD** (실측 사용량 × 공식 단가) | 사용량 응답 없음. 거부 요청의 과금 여부 미확인 | API 과금 없음(전력·하드웨어 사용) |
+| 동일 요청 100건 예상 | 0.040 USD | 예상 0.40 USD (Luna 재측정 토큰 수 가정, 실측 아님) | API 과금 없음 |
+| RAM / VRAM | 해당 없음 | 해당 없음 | GPU 메모리 4,916 MiB(모델 전체 GPU 적재, `size_vram` = `size` = 4.99 GB). `llama-server` 작업 집합 830 MiB(전용 커밋 5,881 MiB), `ollama` 59 MiB |
+| Tool Calling | 지원 표기, 6절 LIVE 확인 | 지원 표기(Responses API 필요), 미측정 | tools 표기, 미측정 |
+| 판정 | PASS (질문 1건) | **실행 불가: 모델 접근 권한 없음** | 실행 PASS / 출처 계약 FAIL |
+
+세부 사항:
+
+- **Luna 재측정**: 입력 1,488 토큰이 12.1과 같아 같은 입력임을 확인했다. 같은 입력에서도 답변은 달라졌다(12.1: 12/14, 이번: 11/14). 이번에는 "죔줄의 재봉상태"를 포함했고 "부속 철물 손상·느슨함", "죔줄 2m 이내", "예리한 구조물 접촉 주의"가 빠졌다. 질문 1건, 각 1회 결과라 변동 폭을 판단할 수 없다.
+- **Terra**: `OpenAIPermissionDeniedError`(403). 이 계정(프로젝트)에서 모델 접근 권한이 없는 것으로 판단한다. 지시대로 다른 모델로 대체하거나 재시도하지 않았다. 오류 메시지 원문은 저장하지 않았다.
+- **Ollama 출처 실패**: 스키마는 통과했지만 `sources`에 근거 목록에 없는 ID를 넣었다. 서비스 계약대로 보류 응답으로 바뀌었다. 계약은 모델 원문을 보존하지 않으므로 어떤 ID였는지와 원문 답변의 커버리지는 기록이 없다. 추가 질의는 승인 범위(1회) 밖이라 하지 않았다.
+- **Ollama 시간 해석**: 서버 로그에서 프롬프트 처리 중 첫 512토큰 묶음이 35.65초, 이후 묶음은 각각 약 0.2~0.3초였다. 첫 실행 시 GPU 초기화 비용으로 보이며(추정), 다시 측정하지 않았다. 생성 자체는 37.0 토큰/초이다.
+- **측정 코드 보정(실행 후 발견)**: Ollama 0.40.22는 이 적재 요청에 `load_duration`을 주지 않아 스크립트가 0으로 기록했다. 실제 적재 시간은 서버 로그의 적재 요청 시간(21.85초)으로 기록했고, 스크립트는 값이 없으면 None과 요청 시간을 기록하도록 고쳤다. RAM 측정도 모델이 `llama-server.exe`에서 실행되므로 프로세스 이름을 추가했다. 위 RAM 값은 적재 상태에서 직접 측정한 값이다.
+- **Ollama 실행 설정 차이**: 서버를 `OLLAMA_HOST=127.0.0.1:11434`, `OLLAMA_CONTEXT_LENGTH=8192`로 직접 시작했다(기본값은 VRAM 기준 4096이라 입력 1,710 + 출력 최대 2,000에서 잘릴 수 있음). 플래시 어텐션 자동, KV 캐시 448 MiB, temperature는 모델 기본값.
+
+### 14.3 Ollama 설치 기록
+
+| 항목 | 결과 |
+|---|---|
+| 설치 파일 | 공식 `https://ollama.com/download/OllamaSetup.exe` → GitHub 릴리스 저장소로 리디렉션, 2,044,830,112 bytes |
+| 디지털 서명 | Valid. 서명자 `Ollama Inc.`(Toronto, CA), 발급 DigiCert G5 CS ECC SHA384 2021 CA1, 타임스탬프 DigiCert |
+| SHA256 | `540E14F8A23D49AA0AF3FDCD558E920834482B0C8DFCB8D61AE6356A923DD988` |
+| 버전 / 설치 | 0.40.22, 사용자 계정 설치(`%LOCALAPPDATA%\Programs\Ollama`, 3.39 GB), 종료 코드 0 |
+| 자동 실행 | 설치가 시작프로그램 폴더에 `Ollama.lnk`를 추가함 → `%LOCALAPPDATA%\Programs\Ollama\startup-disabled\`로 옮겨 비활성화(삭제하지 않음, 되돌리기 가능). 레지스트리 Run 키는 변경 없음 |
+| 모델 | `qwen2.5:7b` 4,683,087,332 bytes, digest `845dbda0ea48…`, sha256 검증 성공. 다운로드 중 PC 절전으로 일부 조각이 멈춰 `ollama pull`을 1회 다시 실행해 이어받음(유료 호출 아님) |
+| GPU 사용 | CUDA, RTX 5060 Laptop 인식(사용 가능 6.9 GiB), 모델 전체 GPU 적재 |
+| 네트워크 노출 | 11434와 내부 `llama-server` 포트 모두 127.0.0.1에만 바인딩. 클라우드 모델 미사용, 로그인 없음 |
+| 정리 | `ollama stop qwen2.5:7b`(GPU 메모리 4,916 → 30 MiB), 이번에 시작한 서버·`llama-server` 종료, 설치 직후 자동 실행된 트레이 앱·서버 종료. 다른 프로그램은 종료하지 않음. Ollama와 모델은 이후 강의용으로 보존 |
+
+### 14.4 비용 비교와 트레이드오프
+
+| 모델 | 공식 단가 (입력/출력, USD per 1M) | 이번 실제 비용 | 100건 예상 |
+|---|---|---|---|
+| `gpt-6-luna` | 0.10 / 0.50 | 0.0004018 USD | 0.040 USD |
+| `gpt-6.1-terra` | 1.00 / 5.00 | 사용량 없음(403) | 예상 0.40 USD (Luna 토큰 수 가정) |
+| `qwen2.5:7b` | API 과금 없음 | 0 USD (전력·하드웨어 사용) | 0 USD (API 기준) |
+
+이번 단계 실제 API 호출: 2회(Luna 1 성공, Terra 1 거부). 기록된 API 비용 0.0004018 USD로 승인 상한(0.0132 USD) 이내. 추론 토큰(94)은 출력 토큰(506)에 포함되어 있어 다시 더하지 않았다.
+
+트레이드오프(질문 1건 결과이며 모델 전반 성능으로 일반화하지 않는다):
+
+- 정확성: 출처 계약까지 통과한 모델은 `gpt-6-luna`뿐이었다. `qwen2.5:7b`는 형식(스키마)은 맞췄지만 근거에 없는 출처 ID를 만들어 서비스 계약에서 보류되었다. 같은 입력에서도 Luna의 커버리지가 실행마다 달랐다(12/14 → 11/14).
+- 속도: Luna 4.5초. 로컬 모델은 적재 21.9초 + 첫 질의 41.3초였고, 생성 자체는 37 토큰/초였다. 첫 실행 초기화 비용을 제외한 반복 질의 속도는 측정하지 않았다.
+- 비용: Luna 요청당 약 0.0004 USD. 로컬 모델은 API 비용이 없지만 설치 2.0 GB + 모델 4.7 GB 디스크, VRAM 약 4.9 GB, 전력을 사용한다. Terra는 접근 권한이 없어 비교하지 못했다.
+
+### 14.5 테스트와 증거
+
+- `model_compare.py` 보완: 실행 전 비용 가드(`--max-usd`), 모든 대상의 처리량 기록, Ollama 적재 시간 None 처리·요청 시간 기록, RAM 측정 대상에 `llama-server` 추가. `test_model_compare.py` 12건. Chapter 02 61 passed(pytest), unittest 61 OK. Starter Kit 코드는 변경하지 않아 재실행하지 않았다(513 유지).
+- 실측 결과(모델 원문 포함)·실행 출력·Ollama 서버 로그는 저장소 밖 증거 폴더에 저장하고 `MANIFEST.json`(21개 파일, 비밀값 0건)을 갱신했다. 결과 파일 SHA256 앞 12자리: Luna `ee90239b034b`, Terra `900c18318a8d`, Ollama `944dda0e1d4d`.
+- 설치 파일의 임시 다운로드 URL에는 서명 값이 들어 있어 기록하지 않았다.
+
+## 15. 비교 모델 선정 정정 (2026-12-14, 외부 호출 0)
+
+13.1에서 `gpt-6.1-terra`를 비교 모델로 정한 근거는 "공식 모델 목록의 바로 위 등급"이었다. 이는 강의안 지정 모델이나 교육용 계정의 사용 기록이 아니므로 선정 근거로 부적절했다. 13·14절 기록은 이력으로 남기고 아래 판정이 우선한다.
+
+### 15.1 확인한 근거 (저장소·Git 이력·로컬 설정, 모델 이름만 확인)
+
+| 근거 | 내용 |
+|---|---|
+| 공식 Chapter 02 강의안 | 저장소에 원문이 없다. 강의안이 지정한 모델 이름은 출처 미확인 |
+| Starter Kit `.env.example` | `CHAT_MODEL=` 빈 값(계정에 맞춰 설정하도록 비워 둠) |
+| 로컬 실습 설정 `.env` | `CHAT_MODEL=gpt-6-luna`, `OPENAI_EMBEDDING_MODEL=text-embedding-3-small` |
+| 이 문서 1절 실행 환경 | Chat Model `gpt-6-luna`, Embedding Model `text-embedding-3-small` |
+| `BASELINE.md` 112행, `PORTFOLIO.md` 211행 | 초기 `gpt-4.1-mini`가 계정의 조회 모델 목록에 없어 권한 오류 → `gpt-6-luna`로 변경 후 LIVE 성공(2026-12-09) |
+| `practice/safety-agent-lab/README.md` | 승인된 LIVE 검증에 `gpt-6-luna`, `text-embedding-3-small` 사용 |
+| `verification_guide.md` | 모델 이름 지정 없음 |
+| Git 전체 이력 | 등장한 모델: `gpt-6-luna`, `text-embedding-3-small`, `gpt-4.1-mini`(실패 기록)뿐. `gpt-6.1-terra`는 13절 이후 이 문서·감사 문서에만 있음 |
+| 강사 안내문·허용 모델 목록 | 저장소에 없음 |
+
+### 15.2 판정
+
+| 모델 | 판정 |
+|---|---|
+| `gpt-6-luna` | 강의 실습·계정에서 실제 사용한 유일한 대화 모델. 기준 모델 유지(12.1, 14.2 실측 유지) |
+| `gpt-6.1-terra` | **유효한 성능·비용 비교 대상에서 제외.** 14.2의 403 실행은 오류 이력으로만 보존한다. 14.4의 Terra 단가·100건 예상 비용은 비교 결과로 쓰지 않는다 |
+| `gpt-4.1-mini` | 계정 권한 오류 기록이 있어 후보 아님 |
+| `qwen2.5:7b` (Ollama) | 사용자 승인으로 실행한 로컬 비교 결과(14.2) 유지 |
+| 비교 API 모델 | **HOLD: 선정 불가.** 강의안 지정 모델과 계정 사용 기록에 `gpt-6-luna` 외의 대화 모델이 없다. 강사가 허용한 교육용 모델 목록 또는 강의안 원문의 지정 모델이 확인되면 그 모델로 다시 선정한다 |
+
+따라서 유효한 모델 비교는 `gpt-6-luna`(API)와 `qwen2.5:7b`(로컬) 두 모델이다. 이번 정정에서 모델 호출, 모델 목록 조회, 새 모델 선정은 하지 않았다.
+
+## 16. 선택 심화 최종 판정 (2026-12-14, 현재 유효)
+
+13~15절은 이력으로 보존하고, 모델 비교·비용 분석·Ollama의 현재 판정은 이 절을 따른다.
+
+### 16.1 최종 판정
+
+| 항목 | 판정 | 근거 |
+|---|---|---|
+| Luna 실제 실행 (`gpt-6-luna`) | **PASS** | 14.2: 1회 성공, 구조화 출력·출처 계약 PASS, 11/14 |
+| Ollama 실제 실행 (`qwen2.5:7b`) | **PASS** | 14.2: localhost 적재 1회 + 질의 1회 성공 |
+| Ollama 구조화 출력 | **PASS** | 14.2: Pydantic 스키마 통과 |
+| Ollama 출처 계약 | **FAIL** (정상 보류 처리) | 14.2: `UNKNOWN_SOURCE_ID` → 서비스 계약대로 보류 응답 |
+| API 대 로컬 모델 비교 | **완료** | `gpt-6-luna` 대 `qwen2.5:7b`, 같은 입력·같은 계약·같은 평가기(14.2, 14.4) |
+| 추가 API 모델 비교 | **HOLD** | 교육용 계정에서 사용 가능한 추가 모델이 확인되지 않음(15.1). 승인 목록이 비어 있음 |
+| 모델별 비용 분석 | **완료** | 확인된 공식 단가 × 실측 사용량 기준: Luna 0.0004018 USD/요청, 100건 0.040 USD. 로컬 모델은 API 과금 없음 |
+| `gpt-6.1-terra` 403 | 모델 선정 오류 이력으로만 보존 | 비교 결과·비용 분석에 사용하지 않음 |
+
+모든 결과는 질문 1건, 모델당 1회 실행 기준이며 모델 전반의 성능으로 일반화하지 않는다.
+
+### 16.2 비교 스크립트 정정: 승인 목록 기반 실행
+
+특정 모델 이름만 막지 않고, 승인 목록에 있는 모델만 실행하도록 `model_compare.py`를 고쳤다.
+
+| 구분 | 내용 |
+|---|---|
+| `APPROVED_BASE_MODEL` | `gpt-6-luna`. `api-base`는 `CHAT_MODEL`이 이 값일 때만 실행 |
+| `APPROVED_COMPARE_MODELS` | 빈 목록(모델 → 승인 근거). 비어 있으면 `api-compare`는 HOLD |
+| `APPROVED_LOCAL_MODELS` | `qwen2.5:7b` |
+| `EXCLUDED_MODELS` | `gpt-6.1-terra`(선정 오류), `gpt-4.1-mini`(계정 권한 오류). 제외 이유 기록용이며 실행 여부는 승인 목록만으로 정한다 |
+| 공식 단가표 | 비용 계산과 비용 가드에만 쓴다. 단가가 있어도 승인 목록에 없으면 호출하지 않는다 |
+| 실행 순서 | `run`은 승인 목록 검사를 먼저 하고, HOLD면 `.env` 로드·사전 점검·모델 클라이언트 생성 없이 종료(호출 0) |
+| 자동 선택·대체 | 없음 |
+
+추가 API 비교 모델은 강의안이나 사용자가 명시적으로 승인한 경우에만 승인 근거와 함께 `APPROVED_COMPARE_MODELS`에 추가한다. 기준 API 모델과 로컬 모델의 비교는 추가 비교가 HOLD여도 그대로 실행할 수 있다.
+
+### 16.3 테스트
+
+- `test_model_compare.py` 18건(기존 12건 유지 + 6건 추가). 추가 항목: 승인된 기준 모델 허용과 `CHAT_MODEL` 불일치 HOLD, 미승인 모델 차단, 공식 단가표에만 있는 모델(`gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.3-astra`) 차단, 빈 승인 목록 HOLD, 승인은 목록으로만 부여됨, HOLD 시 실제 호출 0(`run_target`·사전 점검·모델 생성 미도달).
+- 기존 테스트의 Terra 사용 2곳은 의미를 유지해 바꿨다. 비용 가드 계산 테스트는 `resolve` 대신 명시적 사양을 쓰고(단가 계산만 검증), 1회 요청 테스트는 승인된 기준 모델로 실행한다. 비용 가드 상한, 로컬 모델 실행 계약(127.0.0.1, 로컬 지표, API 과금 없음) 테스트는 그대로다.
+- Chapter 02 테스트 67 passed(pytest). Starter Kit 코드는 변경하지 않아 전체 회귀는 재실행하지 않았다(513 유지).
+- 이번 정정의 외부 호출: 모델 0, 모델 목록 조회 0, 임베딩 0, DB 0, LangSmith 0, 모델 다운로드 0.
+
 [Chapter 01 학생 평가 양식](../chapter01/baseline_evaluation.md)
