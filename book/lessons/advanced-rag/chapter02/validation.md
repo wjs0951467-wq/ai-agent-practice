@@ -207,6 +207,8 @@ JSON 모드와 애플리케이션 검증을 결합한 단일 합성 질문 실�
 
 ## 6. Tool Calling
 
+> 2026-12-14: 모델의 자율 도구 선택을 포함한 공식 LIVE E2E를 실행해 PASS했다(17.3). 아래 기록은 도구 선택을 강제한 기존 실험으로 그대로 보존한다.
+
 ### FIXTURE 인자 검증
 
 | 사례 | 결과 |
@@ -1222,5 +1224,172 @@ Ollama Windows 요구사항(공식 문서): Windows 10 22H2 이상, NVIDIA 드�
 - 기존 테스트의 Terra 사용 2곳은 의미를 유지해 바꿨다. 비용 가드 계산 테스트는 `resolve` 대신 명시적 사양을 쓰고(단가 계산만 검증), 1회 요청 테스트는 승인된 기준 모델로 실행한다. 비용 가드 상한, 로컬 모델 실행 계약(127.0.0.1, 로컬 지표, API 과금 없음) 테스트는 그대로다.
 - Chapter 02 테스트 67 passed(pytest). Starter Kit 코드는 변경하지 않아 전체 회귀는 재실행하지 않았다(513 유지).
 - 이번 정정의 외부 호출: 모델 0, 모델 목록 조회 0, 임베딩 0, DB 0, LangSmith 0, 모델 다운로드 0.
+
+## 17. 튜터 공식 Lesson 17.5 benchmarks 동기화와 잔여 공식 실습 (2026-12-14)
+
+튜터 공식 저장소(`upstream/main` `2a510e7`)의 Lesson 17.5 benchmarks를 개인 저장소에 반영하고, 공식 실습 중 실제로 남아 있던 항목(공식 결과 재검증, 자율 Tool 선택 LIVE E2E)을 수행했다. 튜터 실측과 개인 실측은 표마다 구분한다. 이 절의 "튜터 실측"은 튜터가 2026-12-11에 측정해 `benchmarks/results/`에 둔 기록이며 사용자 본인의 실측이 아니다.
+
+### 17.1 upstream 동기화
+
+| 항목 | 내용 |
+|---|---|
+| 기준 SHA / 복구 지점 | 동기화 전 `main` = `origin/main` = `12a1f12`. 백업 브랜치 `backup/pre-upstream-sync-20261214` 생성. 기존 백업 브랜치 4개 유지 |
+| 방식 | `upstream/main` 전체를 로컬 `main`에 병합(`--no-ff`). 선택적 복사는 benchmarks가 upstream `lesson17_extension.py`에 의존하고 공식 테스트(STEP 14, conftest)가 서비스 코드와 맞물려 있어 부분 반영 시 공식 코드가 그대로 실행되지 않으므로 채택하지 않음 |
+| 규모 | upstream 고유 커밋 78개, 516개 파일(Chapter 02 benchmarks·STEP 14 회귀, Chapter 03·04 자료, Architecture Explorer, 특강 SS01, 프로젝트 3 발제문) |
+| 양쪽이 같은 이름으로 추가한 파일 | `check_*.py` 5개는 내용이 동일해 충돌 없음 |
+| Push·배포 | 하지 않음(별도 승인 대상) |
+
+충돌 7개 처리(파일 전체 일괄 선택 없이 변경 목적별로 판단):
+
+| 파일 | 개인 변경 목적 | 공식 변경 목적 | 처리 |
+|---|---|---|---|
+| `.gitignore` | 로컬 DB 수동 점검 스크립트, `body.json` 제외 | 로컬 LIVE 결과(`benchmarks/*.json`, `*.txt`, `*.bak`) 제외 | 두 규칙 모두 유지 |
+| `src.jsx` | 제목·배경, 답변 섹션, 검색 후보 근거, 원본 PDF 링크·서명 URL | 제목·배경, 검색 후보 근거 목록(초기 Day 1 버전) | 공식 변경이 개인 버전에 모두 포함되어 개인 버전 유지(병합 후 개인 파일과 동일) |
+| `PORTFOLIO.md` | Chapter 01 실측 포트폴리오 429행 | 초기 Day 1 포트폴리오 96행("Preview 배포 후 기록 예정" 등 이전 상태) | 공식 항목(목적, 아키텍처, 수정 파일, 데이터셋, 지표, 테스트, Preview, 개선점, 보안)이 개인 버전에 최신 값으로 모두 있어 개인 버전 유지 |
+| `api/index.py` | LCEL text/structured 체인, `ANSWER_FORMAT`, `run_sequential`, 개인 DB 검색(`retrieve_personal`), PDF 라우터 | 빈 질문 판정(`is_blank_question`, INVISIBLE 이스케이프), 공식 학생 DB 검색(`retrieve_student_legacy`, `scripts/student_db.py`) | 두 검색 함수 모두 유지. `RAG_DB_BACKEND`: `personal` → 개인 경로, `postgres` → 공식 STEP 14 경로, `rest` + 개인 `DB_*` 설정 → 차단(개인 보호 장치), 미설정 → REST(공식 기본 계약). 빈 질문 판정은 공식 코드 채택 |
+| `scripts/ingest.py` | `--personal-db` 적재와 개인 DB 설정 시 REST 차단 | `RAG_DB_BACKEND=postgres` 공식 학생 DB 적재(`pg_connect`, `DB_PREFLIGHT_FAILED`) | `--personal-db` → 개인 경로 그대로, `RAG_DB_BACKEND=postgres` → 공식 경로, 개인 `DB_SCHEMA`가 있는데 REST·미설정이면 기존처럼 차단 |
+| `lesson17_extension.py` | B1~B4 확장(측정, Trace, 승인 엔드포인트 사전 점검) | Prompt V2.0, 보수적 수량 검증, `prompt` 모드(benchmarks가 import) | 개인 파일 기준에 공식 Prompt V2.0(`PROMPT_VERSION`, `SYSTEM_PROMPT`), 공식 수량 패턴, `prompt` 모드를 추가. 개인 프롬프트는 `PERSONAL_SYSTEM_PROMPT_V1`로 보존. 수량 검증은 개인 허용 형태 또는 공식 V2 허용 형태 중 하나와 완전히 일치해야 하며 출처·보류 조건은 공통 |
+| `test_lesson17_extension.py` | 개인 테스트 14개 | 공통 테스트 + `PromptV2Tests` 7개 | 개인 테스트 14개 + 공식 `PromptV2Tests` 7개(원문 그대로) |
+
+병합에 따른 추가 수정 1건: Starter Kit 루트 `conftest.py`(개인)의 차단 fixture가 `monkeypatch`를 먼저 요청해, 공식 `tests/conftest.py`의 환경 오염 검사가 `monkeypatch` 복원 전에 실행되었다(358개 teardown 오류). 차단 대상(DB 연결, 비루프백 소켓, Tracing OFF)은 그대로 두고 `monkeypatch` 없이 직접 패치·복원하도록 바꿨다.
+
+동작 변화(주의): 로컬 `.env`의 `RAG_DB_BACKEND=postgres`는 병합 후 공식 STEP 14 경로(`student_db.py`)로 연결된다. 개인 경로는 `RAG_DB_BACKEND=personal`(검색) 또는 `--personal-db`(적재)로 사용한다. 개인 DB 설정은 공식 모듈의 이름 규칙(`ax2_<name>` 스키마, `<schema>_user` 계정, TLS)을 만족함을 값 출력 없이 확인했다. `.env`는 수정하지 않았고, 이 변화로 실제 DB 호출은 하지 않았다.
+
+### 17.2 공식 결과 재검증 (`revalidate_live_results.py`, 외부 호출 0)
+
+코드 확인: 결과 JSON을 읽고 `Answer` 스키마 → `validate_sources` → `synthetic_factual_check` 순서로 기록된 모델 응답을 다시 판정한다. 네트워크·DB·`.env` 사용이 없다. `--out`이 없으면 원본 옆에 파일을 쓰므로, 공식 결과 JSON을 저장소 밖으로 복사해 사본으로 실행했다(원본·사본 해시 변화 없음). 병합 코드와 upstream 원본 코드로 각각 실행했고 응답별 판정이 모두 같았다.
+
+| 튜터 실측 기록 (2026-12-11) | 전체 | 판정 가능 | PASS | FAIL | 응답 없음 | 회복 | 회귀 | 재검증 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 11:30 `live_benchmark_result_…113050` (초기) | 24 | 21 | 21 | 0 | 3 (async RuntimeError) | 5 | 0 | PASS, async HOLD |
+| 11:44 `live_benchmark_v3_result_…114406` (Prompt V1 + v3) | 24 | 24 | 24 | 0 | 0 | 0 | 0 | PASS |
+| 11:53 `live_benchmark_v3_result_…115337` (Prompt V2.0 + v3) | 24 | 24 | 24 | 0 | 0 | 0 | 0 | PASS |
+| 11:51 `live_stream_result_…115154` | — | — | — | — | — | — | — | 지원 안 함(exit 2, 스크립트 설계대로) |
+
+- 11:30 기록의 회복 5건은 당시 검증기가 거부했던 올바른 답변("교육용 합성 근거에 따르면 안전대 실제 수량은 8개입니다.", "실제 수량은 8개입니다.")이며, 공식 저장 결과(`…_revalidated.json`)와 집계·응답별 판정이 일치한다.
+- 응답 없음 3건은 재검증할 수 없어 async 항목은 HOLD로 남는다(공식 README 13절과 동일).
+
+### 17.3 자율 Tool 선택 LIVE E2E (개인 실측, 2026-12-14, 사용자 승인)
+
+승인 범위: `gpt-6-luna`만, LLM 최대 2회, Tool 실행 최대 1회, 임베딩·DB·LangSmith·재시도·fallback 0, 비용 상한 0.005 USD. 공식 `benchmarks/live_tool_e2e.py --approved`를 수정 없이 1회 실행했다.
+
+실행 전 확인:
+
+- 공식 단가 재확인(developers.openai.com/api/docs/pricing, 2026-12-14): `gpt-6-luna` 입력 0.10, 캐시 입력 0.01, 출력 0.50 USD per 1M(Standard, 272K 이하).
+- 공식 코드의 제한: 모델 호출 2회(`invoke` 2번), `max_retries=0`, `timeout=20`, 출력 상한 `max_tokens=400`(호출당, 추론 토큰 포함), 엔드포인트 `https://api.openai.com/v1` 고정, `tracing_context(enabled=False)`, 1차 `tool_choice="auto"`, 2차 `tool_choice="none"`. 이 모델에서 `langchain_openai`는 Responses API를 사용하며 출력 상한이 `max_output_tokens: 400`으로 전송됨을 요청 본문 생성(전송 없음)으로 확인했다.
+- 최악 비용: 입력은 고정 문장과 도구 정의뿐이라 호출당 수백 토큰이다. 넉넉한 상한(호출당 입력 8,000토큰)으로도 2 × 8,000 × 0.10/1M + 2 × 400 × 0.50/1M = 0.0020 USD로 승인 상한 이내.
+- `CHAT_MODEL=gpt-6-luna`, Tracing OFF는 프로세스 변수로만 지정했다(`.env` 수정 없음, 프로세스 값 우선). 사전 점검 PASS.
+- 실행 가드(테스트 도구, 저장소 밖): DNS는 `api.openai.com`만 허용, LangSmith 전송(`requests`)과 DB 연결 차단. HTTP 요청 단위 검사(요청 수·모델·출력 상한)는 이 버전의 `langchain_openai` 클라이언트가 `httpx.Client` 하위 클래스가 아니어서 적용되지 않았다. 따라서 호출 수·모델·출력 상한은 공식 코드의 제한으로 보장되었고, 실행 기록(호출 시도 2, 사용량 기록 2건, 모델 `gpt-6-luna`)으로 사후 확인했다.
+
+결과:
+
+| 지표 | 개인 실측 (2026-12-14) | 튜터 실측 (2026-12-11, README 11절) |
+|---|---|---|
+| 질문 | 안전대 10개가 필요한데 현재 재고가 8개입니다. 몇 개가 부족한가요? | 같음 |
+| 1차 LLM 호출 (`tool_choice="auto"`) | 2,795.45 ms | 2,081.60 ms |
+| Tool 선택 | 모델이 스스로 `calculate_shortage` 1건 선택, PASS | PASS |
+| 인자 생성·검증 | `{"required": 10, "available": 8}`, 허용 목록·호출 ID·엄격 스키마·기대값 PASS | PASS |
+| Python 함수 실행 | 1회, 0.6308 ms, 결과 `shortage 2, sufficient false` PASS | 0.3945 ms |
+| ToolMessage | 원래 Tool Call ID 유지(ID 일치 True), PASS | PASS |
+| 2차 LLM 호출 (`tool_choice="none"`) | 1,915.61 ms, 추가 도구 호출 없음 | 3,283.55 ms |
+| 전체 실행 시간 | 4,712.05 ms | 5,366.04 ms |
+| 토큰 (1차 / 2차) | 200/23, 260/14 | 200/23, 260/62 |
+| 입력 / 출력 / 추론 / 전체 | 460 / 37 / 0 / 497 | 460 / 85 / 46 / 545 |
+| 실제 비용 | 0.0000645 USD (460 × 0.10/1M + 37 × 0.50/1M, 캐시 0, 추론은 출력에 포함되어 별도 가산 없음) | 미산정(README: NOT_CALCULATED) |
+| 최종 답변 | "안전대 2개가 부족합니다." — 공식 검증기 PASS | "안전대는 2개 부족합니다." |
+| 호출량 | LLM 2, Tool 1, 임베딩 0, DB 0, LangSmith 0, 재시도 0 | LLM 2, Tool 1, DB 0 |
+| 판정 | **LIVE TOOL E2E: PASS** | PASS |
+
+- 6절의 기존 LIVE는 도구 선택을 강제한 실험이었고, 이번이 모델의 자율 도구 선택(`tool_choice="auto"`)을 포함한 단일 흐름의 첫 개인 실측이다. 강제 선택 결과는 자율 선택 성공으로 계산하지 않았다.
+- 질문 1건, 1회 실행 결과이며 시간 차이를 모델 성능 차이로 해석하지 않는다.
+- 결과 원본(모델 응답 포함)과 콘솔 출력은 저장소 밖 증거 폴더(`…/evidence/chapter02/2026-12-14`)에만 보관했다. SHA256 앞 12자리: 결과 `eec2f8bb994e`, 콘솔 `14a170e1a351`. 비밀값 0건.
+
+### 17.4 공식 Tool 보안 실습
+
+- 2026-12-14 공식 원본 코드로 실행한 `tool_security_test.py` 10/10 PASS(정상 2: NORMAL_ARGUMENTS, SUFFICIENT_STOCK / 차단 8: NEGATIVE_REQUIRED, NEGATIVE_AVAILABLE, STRING_ARGUMENT, FLOAT_ARGUMENT, BOOLEAN_ARGUMENT, MISSING_ARGUMENT, EXTRA_ARGUMENT, UNKNOWN_TOOL) 결과를 유지한다.
+- 병합 후 `live_tool_calling.py`·`tool_security_test.py`는 upstream과 같은 파일이라 스크립트를 다시 실행하지 않았다. 차단 8건에서 함수가 실행되지 않았다는 spy 검증은 `tests/test_benchmarks_offline.py`(병합 후 Starter Kit 회귀에 포함, 통과)로 확인된다.
+
+### 17.5 튜터 공식 결과와 개인 실습 대조
+
+| 항목 | 튜터 공식 (2026-12-11) | 개인 | 비고 |
+|---|---|---|---|
+| Invoke / Batch / Async (2건 묶음 중앙값) | 2,520.24 / 1,368.62 / 1,291.08 ms, Prompt V2.0 24/24 | 2,568.880 / 1,414.102 / 1,307.826 ms (5.2) | 프롬프트·측정 시점이 달라 같은 조건 비교가 아니다 |
+| Async 이벤트 루프 오류 | 11:30 RuntimeError 3건 → `asyncio.Runner`로 해결 | 50% 오류 → 단일 루프로 0%(5.3) | 같은 원인 추정, 같은 해결 방향 |
+| Streaming | 첫 조각 1,221.06 / 전체 1,402.01 ms, 4/4 | 979.0 / 1,081.1 ms, 3/3(5.4) | 같은 조건 비교 아님 |
+| Prompt V1/V2 | 합성 B2 질문의 구조화 출력 계약 수정(보류 시 `sources` 빈 배열, 합성 자료를 이유로 보류 금지) | 실제 PDF 질문의 답변 완전성 비교(11/14 → 12/14, 12.2) | 실험 목적이 다르다 |
+| 구조화 출력 | `Answer` 스키마 + 출처 + 합성 정답 검증, 재검증 PASS(17.2) | Stream 구조화 1건 PASS(5.6), 서비스 structured 경로(10~12절) | |
+| Tool Calling | 도구 선택만 / ToolMessage / E2E PASS | 강제 선택 LIVE(6절) + 자율 선택 E2E PASS(17.3) | 자율 선택 E2E는 이번에 개인 실측 완료 |
+| 비용 분석 | NOT_CALCULATED | 공식 단가 기준 산정(13·14·16절, 17.3) | |
+| 실행 정책 | `--approved` 필수, `max_retries=0`, 엔드포인트 고정, preflight | 7절 정책 설계 + 승인·비용 가드 실행 | 방향 일치 |
+
+### 17.6 이해도 평가 답변지 (사용자 작성용)
+
+공식 문항 원문은 이 저장소에 없다. 아래 10개 영역은 8절에 기록된 공식 평가 영역이다. 답변·점수 칸은 사용자 본인이 작성한다. 에이전트 해설(감사 문서 부록 A)은 사용자의 답변이나 점수가 아니다.
+
+| # | 영역 | 관련 STEP·실습 근거 | 본인 답변 | 판정 |
+|---|---|---|---|---|
+| 1 | 메시지 역할 | STEP 02, 서비스 `build_messages` | | NOT_RUN |
+| 2 | Prompt Template / Context | STEP 03 (변수 누락 KeyError) | | NOT_RUN |
+| 3 | Runnable / LCEL | STEP 05~06, 서비스 LCEL 체인(10.8) | | NOT_RUN |
+| 4 | 직접 Python과 LCEL 비교 | STEP 07 (3건 일치) | | NOT_RUN |
+| 5 | 구조화 출력과 근거 검증 | STEP 08~09, 5.6, 17.2 | | NOT_RUN |
+| 6 | 모델 어댑터 | STEP 10, Mock 모델 5종(11절), 모델 비교(14~16절) | | NOT_RUN |
+| 7 | Batch / Async | STEP 11~12, 5.2~5.3 | | NOT_RUN |
+| 8 | Streaming | STEP 12, 5.4~5.6 | | NOT_RUN |
+| 9 | 워밍업·반복·중앙값 | 5.2, 5.4, 공식 README 4~7절 | | NOT_RUN |
+| 10 | MOCK / LIVE | 7절, 17.3 승인 범위 | | NOT_RUN |
+
+### 17.7 공식 기록 양식 대조
+
+튜터 공식 양식(`3173c0e`, 2026-12-06 "Chapter 02 학생용 검증 기록")의 항목과 이 문서를 대조했다.
+
+| 공식 양식 항목 | 이 문서 | 상태 |
+|---|---|---|
+| 환경 / Python 경로 / 패키지 버전 / 코드 SHA / 실행 일시 | 1절 | 완료 |
+| STEP 01~14 실제 출력·판정 | 2절 표 | 14개 모두 PASS(STEP 14는 PARTIAL → 보완 후 PASS) |
+| STEP 03 질문 변경·누락 변수 오류 | 2절 STEP 03 | 완료 |
+| STEP 05 실제 타입·isinstance·문자열 값 | 2절 STEP 05 | 완료 |
+| STEP 09 A/B/C 스키마·내용 판정 | 2절 STEP 09 | 완료 |
+| STEP 13 테스트 수 | 2절 STEP 13 | 완료 |
+| STEP 14 기존 API/UI 회귀 | 2절 STEP 14, 10.6, 12.8, 17.8 | 완료 |
+| LIVE / Preview | 5·6·10·12·14·17.3절, Production 배포 기록 | 완료 |
+| 모델 API 호출 수 / DB 쓰기 / 실제 측정 시간 | 각 절 호출량 표 | 기록됨 |
+| 측정하지 않은 값 NOT_RUN 표기 | 각 절 | 준수 |
+
+남은 HOLD·NOT_RUN·FAIL(현재 유효):
+
+| 항목 | 상태 | 근거 |
+|---|---|---|
+| 17.6 서술형 이해도 평가 | NOT_RUN | 사용자 본인 작성 항목(17.6 답변지) |
+| 추가 API 모델 비교 | HOLD | 교육용 계정에서 쓸 수 있는 추가 모델 미확인(16절) |
+| Ollama 출처 계약 | FAIL(정상 보류 처리) | 14.2, 16절 |
+| 공식 async 초기 기록(11:30)의 응답 없음 3건 | HOLD | 응답이 없어 재검증 불가(17.2, 공식 README와 동일) |
+| 실제 사용자 데이터 LangSmith Trace | NOT_RUN | 9절, 범위 밖으로 종료 |
+
+### 17.8 회귀 검증 (병합 후)
+
+| 검증 | 결과 |
+|---|---|
+| Chapter 02 (`book/…/chapter02`) | 74 passed (기존 67 + 공식 `PromptV2Tests` 7) |
+| Starter Kit 전체 | 642 passed, 0 failed, 0 error. 기존 개인 테스트 23개 파일·513개는 파일별 수집 수가 병합 전과 같고, 공식 `test_benchmarks_offline.py` 61 + `test_step14_regression.py` 68이 추가됨(중복 합산 없음) |
+| 공식 factual checker (병합 코드) | 10/10 MATCH |
+| 공식 OFFLINE 명령 6개 | 2026-12-14 공식 원본 코드로 모두 PASS. 병합 후에는 변경된 `lesson17_extension.py`에 의존하는 항목만 다시 확인(factual checker, `prompt` 모드, pytest 61) |
+| UI 회귀 (`b6_ui_regression.cjs`) | 13/13 PASS, 외부 요청 0, 페이지·콘솔 오류 0 (`src.jsx`는 병합 후 개인 버전과 동일) |
+| Vite build | PASS, 번들 `index-Y8FXIEE-.js`(Production 배포 번들과 같은 이름) |
+| pip check | No broken requirements. Python 3.14.6 유지 |
+
+공식 README의 사전 준비 Python은 3.12이지만 기존 3.14.6 환경에서 공식 OFFLINE 검증·회귀가 모두 통과했다.
+
+### 17.9 Chapter 03 자료 위치 (확보만, 실습하지 않음)
+
+| 자료 | 위치 |
+|---|---|
+| 강의 실습 코드·검증 안내 | `book/lessons/advanced-rag/chapter03/` (`lesson18_lab.py`, `verification_guide.md`, `validation.md` 양식 갱신) |
+| 완성 예제 | `completed-examples/advanced-rag/chapter03/` (`ch03_example`, 테스트) |
+| 강의 이미지 | `images/advanced-rag/chapter03/` (10종 + 진행 지도) |
+| 오프라인 회귀 워크플로 | `.github/workflows/chapter03-regression.yml` |
+| Architecture Explorer | `architecture/` (Chapter 03 공개본) |
+
+Chapter 04, 특강 SS01, 프로젝트 3 자료도 함께 들어왔으나 실습하지 않았다. 이번 작업의 유료 호출은 17.3의 LLM 2회뿐이다. 그 밖의 외부 접근은 upstream `git fetch`와 공식 단가 웹 페이지 조회 1회이며, 임베딩·DB·LangSmith·모델 다운로드는 0회다.
 
 [Chapter 01 학생 평가 양식](../chapter01/baseline_evaluation.md)
