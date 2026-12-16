@@ -64,47 +64,30 @@ class Retriever:
 
 
 def search_sql() -> str:
-    """pgvector 유사도 검색 SQL. 매개변수: %(q)s 질의 벡터, %(k)s 개수, %(documents)s 문서 ID 필터(없으면 NULL)."""
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 1-5a] 유사도 검색 SQL: 아래 raise 줄을 지우고 다음 return 문을 쓴다(들여쓰기 4칸).
-    #
-    #     return """
-    #     SELECT nn.chunk_id, nn.document_id, d.title, d.publisher, d.category, nn.page, nn.text, d.source_url,
-    #            1 - nn.dist AS score
-    #     FROM (
-    #       SELECT c.chunk_id, c.document_id, c.page, c.content AS text, c.embedding <=> %(q)s::vector AS dist
-    #       FROM chunks c
-    #       WHERE c.retired_at IS NULL AND c.embedding IS NOT NULL
-    #         AND (%(documents)s::text[] IS NULL OR c.document_id = ANY(%(documents)s::text[]))
-    #       ORDER BY c.embedding <=> %(q)s::vector
-    #       LIMIT %(k)s
-    #     ) nn JOIN documents d USING (document_id)
-    #     ORDER BY nn.dist
-    #     """
-    #
-    # 읽는 법
-    # - `<=>`는 pgvector의 cosine 거리(0=같은 방향). 인덱스(vector_cosine_ops, 001_init.sql)와 거리 함수가 같아야 HNSW를 쓴다.
-    # - 안쪽 SELECT가 가까운 순서로 k개만 고르고(ORDER BY … LIMIT), 바깥에서 문서 제목·출처(metadata)를 붙인다.
-    # - score = 1 - 거리 → 1에 가까울수록 비슷하다.
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 1-5] retrieval.py의 search_sql에서 pgvector 검색 SQL을 반환하세요.")
+    """pgvector 유사도 검색 SQL."""
+
+    # [TODO 1-5a] 완료: cosine 거리 오름차순 Top-K
+    return """
+    SELECT nn.chunk_id, nn.document_id, d.title, d.publisher, d.category, nn.page, nn.text, d.source_url,
+           1 - nn.dist AS score
+    FROM (
+      SELECT c.chunk_id, c.document_id, c.page, c.content AS text, c.embedding <=> %(q)s::vector AS dist
+      FROM chunks c
+      WHERE c.retired_at IS NULL AND c.embedding IS NOT NULL
+        AND (%(documents)s::text[] IS NULL OR c.document_id = ANY(%(documents)s::text[]))
+      ORDER BY c.embedding <=> %(q)s::vector
+      LIMIT %(k)s
+    ) nn JOIN documents d USING (document_id)
+    ORDER BY nn.dist
+    """
 
 
 def to_evidence(rows: list[dict], min_score: float) -> list[Evidence]:
-    """SQL 결과 행을 Evidence 목록으로 바꾸고, 관련도 하한(min_score) 미만은 버린다."""
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 1-5b] 검색 결과 정리(직접 작성): 아래 raise 줄을 지우고 return 문 하나를 직접 쓴다(들여쓰기 4칸).
-    #
-    # 힌트(검사가 확인하는 것)
-    # - rows의 각 행 r(dict)를 Evidence(**r) 형태로 Evidence 하나로 바꾼다(키 이름이 Evidence 필드와 같다).
-    # - 이때 score는 float로 바꿔 소수 4자리로 반올림한 값을 넣는다(round(…, 4)).
-    # - score가 min_score보다 작은 행은 버린다(같으면 남긴다). 순서는 rows 순서 그대로.
-    #
-    # 왜 하한? 관련 없는 문서도 '가장 가까운 k개'에는 들어온다. 하한(MIN_SCORE=0.45) 미만은 근거로 쓰지 않고,
-    # 근거가 없으면 Agent는 HOLD(근거 없음)로 판단한다.
-    # 확인: .\scripts\check-step.ps1 -Step 1 -Todo 1-5
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 1-5] retrieval.py의 to_evidence에서 하한 이상 결과만 Evidence로 반환하세요.")
+    """SQL 결과 행을 Evidence 목록으로 바꾸고 유사도 하한 미만은 제거한다."""
+
+    # [TODO 1-5b] 완료: 점수 반올림, 하한 미만 제거
+    return [Evidence(**{**r, "score": round(float(r["score"]), 4)})
+            for r in rows if float(r["score"]) >= min_score]
 
 
 def get_chunks(chunk_ids: list[str]) -> dict[str, dict]:

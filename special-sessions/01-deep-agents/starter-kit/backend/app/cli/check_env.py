@@ -137,10 +137,10 @@ def main() -> int:
     s = get_settings()
     configure_tracing_env(s)
     from app.config import APP_ROOT
-    py_ok = platform.python_version().startswith("3.12.")
+    py_ok = platform.python_version().startswith("3.14.")
     pkgs = _versions()
     rows = [*frontend_rows(APP_ROOT),
-            ("Python 3.12", "PASS" if py_ok else "FAIL", platform.python_version()),
+            ("Python 3.14", "PASS" if py_ok else "FAIL", platform.python_version()),
             ("패키지 설치", "PASS" if all(pkgs.values()) else "FAIL",
              ", ".join(k for k, v in pkgs.items() if not v) or f"deepagents {pkgs.get('deepagents')}"),
             (".env 파일", "PASS" if (APP_ROOT / ".env").exists() else "FAIL", "starter-kit\\.env"),

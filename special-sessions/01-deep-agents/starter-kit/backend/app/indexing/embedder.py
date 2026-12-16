@@ -48,20 +48,12 @@ class Embedder:
     def _call(self, texts: list[str]) -> list[list[float]]:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
-                # ─────────────────────────────────────────────────────────────────────
-                # [TODO 1-3] 임베딩 API 호출: texts(문자열 목록)를 한 번에 보내 벡터 목록을 받는다.
-                #
-                # 아래 raise 줄을 지우고 다음 4줄을 쓴다(들여쓰기 16칸, try 블록 안).
-                #
-                #     r = self.client.embeddings.create(model=self.model, input=texts)
-                #     self.stats.calls += 1                                  # 호출 수 기록
-                #     self.stats.prompt_tokens += r.usage.prompt_tokens      # 사용 토큰 기록(비용 확인용)
-                #     return [d.embedding for d in sorted(r.data, key=lambda d: d.index)]   # 입력 순서대로 정렬
-                #
-                # 왜 정렬? 응답의 data 순서가 입력 순서와 같다고 가정하지 않고 index로 맞춘다.
-                # 확인: .\scripts\check-step.ps1 -Step 1 -Todo 1-3
-                # ─────────────────────────────────────────────────────────────────────
-                raise NotImplementedError("[TODO 1-3] embedder.py의 Embedder._call에서 임베딩 API를 호출하세요.")
+                # [TODO 1-3] 완료: 배치 임베딩 호출 → 사용량 기록 → index 순 정렬
+                r = self.client.embeddings.create(model=self.model, input=texts)
+                self.stats.calls += 1
+                self.stats.prompt_tokens += r.usage.prompt_tokens
+                return [d.embedding for d in sorted(r.data, key=lambda d: d.index)]
+
             except (RateLimitError, APITimeoutError, APIConnectionError):
                 if attempt == MAX_ATTEMPTS:
                     raise

@@ -67,20 +67,8 @@ def chunk_page(page: PageRecord) -> list[Chunk]:
             buf = piece
     if buf:
         chunks.append(buf)
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 1-2] 청크 메타데이터: 위에서 만든 문자열 목록 chunks를 Chunk 객체 목록으로 바꿔 반환한다.
-    #
-    # 규칙
-    # - chunk_id 형식은 반드시 "<문서ID>-p<쪽 3자리>-c<순번 2자리>"  예) D05-p001-c00
-    #   (보고서 인용 [[D05-p001-c00]]과 서버 인용 검증이 이 형식을 쓴다)
-    # - ordinal은 같은 페이지 안의 순번(0부터), content_hash는 위의 content_hash(text) 함수 결과
-    #
-    # 아래 raise 줄을 지우고 다음 코드를 쓴다(들여쓰기 4칸).
-    #
-    #     return [Chunk(chunk_id=f"{page.document_id}-p{page.page:03d}-c{i:02d}", document_id=page.document_id,
-    #                   page=page.page, ordinal=i, text=t, content_hash=content_hash(t))
-    #             for i, t in enumerate(chunks)]
-    #
-    # 확인: .\scripts\check-step.ps1 -Step 1 -Todo 1-2
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 1-2] chunker.py의 chunk_page에서 Chunk 목록을 반환하세요.")
+
+    # [TODO 1-2] 완료: chunk_id = 문서ID-p쪽-c순번, 페이지·순번·해시를 메타데이터로 붙인다
+    return [Chunk(chunk_id=f"{page.document_id}-p{page.page:03d}-c{i:02d}", document_id=page.document_id,
+                  page=page.page, ordinal=i, text=t, content_hash=content_hash(t))
+            for i, t in enumerate(chunks)]

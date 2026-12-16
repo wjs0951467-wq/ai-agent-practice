@@ -37,22 +37,14 @@ ON CONFLICT (chunk_id) DO UPDATE SET content=EXCLUDED.content, content_hash=EXCL
 def store_chunks(conn, chunks: list[Chunk], vectors: list[list[float]], model_name: str) -> int:
     """청크와 같은 순서의 벡터 목록을 chunks 테이블에 저장하고, 저장한 개수를 반환한다.
     conn은 열린 트랜잭션(db.transaction())의 연결이다."""
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 1-4] 색인 저장: 청크 c와 벡터 v를 짝지어 UPSERT_CHUNK_SQL로 한 행씩 저장한다.
-    #
-    # 아래 raise 줄을 지우고 다음 코드를 쓴다(들여쓰기 4칸).
-    #
-    #     if len(chunks) != len(vectors):
-    #         raise ValueError(f"청크 {len(chunks)}개와 벡터 {len(vectors)}개의 수가 다릅니다.")
-    #     for c, v in zip(chunks, vectors):
-    #         conn.execute(UPSERT_CHUNK_SQL,
-    #                      (c.chunk_id, c.document_id, c.page, c.ordinal, c.text, c.content_hash, v, model_name))
-    #     return len(chunks)
-    #
-    # 참고: v(파이썬 float 목록)는 pgvector 어댑터(db.py의 register_vector)가 vector(1536) 값으로 바꿔 준다.
-    # 확인: .\scripts\check-step.ps1 -Step 1 -Todo 1-4
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 1-4] indexer.py의 store_chunks에서 청크와 벡터를 저장하세요.")
+
+    # [TODO 1-4] 완료: 청크·벡터 짝을 Upsert(같은 chunk_id면 갱신)
+    if len(chunks) != len(vectors):
+        raise ValueError(f"청크 {len(chunks)}개와 벡터 {len(vectors)}개의 수가 다릅니다.")
+    for c, v in zip(chunks, vectors):
+        conn.execute(UPSERT_CHUNK_SQL,
+                     (c.chunk_id, c.document_id, c.page, c.ordinal, c.text, c.content_hash, v, model_name))
+    return len(chunks)
 
 
 def index_documents(doc_ids: list[str] | None, embedder: Embedder | None = None) -> dict:
