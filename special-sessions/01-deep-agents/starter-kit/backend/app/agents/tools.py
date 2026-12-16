@@ -138,35 +138,45 @@ def build_tools(ctx: RunContext, execute_review_request) -> dict:
         except Exception as exc:  # noqa: BLE001
             ctx.tool_errors.append({"tool": "search_safety_documents", "error": type(exc).__name__})
             return _json({"error": "SEARCH_FAILED", "message": type(exc).__name__})
-        # ─────────────────────────────────────────────────────────────────────────
-        # [TODO 2-3] 근거 기록 + 진행 이벤트 + 결과 반환. hits(Evidence 목록)는 위에서 이미 검색했다.
-        #
-        # 하는 일
-        # 1) 처음 본 chunk만 ctx.retrieved에 넣고 evidence 테이블에 저장한다
-        #    (서버는 나중에 "이번 실행에서 실제 검색된 chunk"만 인용으로 인정한다 → 지어낸 출처 차단).
-        # 2) ctx.emit으로 'evidence_retrieved' 진행 이벤트를 남긴다(화면 타임라인·SSE에 보인다).
-        # 3) 결과를 JSON 문자열로 반환한다. 결과가 없으면 "근거 없음" 메시지를 준다.
-        #
-        # 아래 raise 줄을 지우고 다음 코드를 쓴다(들여쓰기 8칸).
-        #
-        #     rank0 = len(ctx.retrieved)
-        #     for i, h in enumerate(hits, 1):
-        #         if h.chunk_id not in ctx.retrieved:
-        #             ctx.retrieved[h.chunk_id] = h.as_dict()
-        #             db.execute("""INSERT INTO evidence (run_id, chunk_id, rank, score, query, agent)
-        #                           VALUES (%s,%s,%s,%s,%s,'research-analyst') ON CONFLICT DO NOTHING""",
-        #                        (ctx.run_id, h.chunk_id, rank0 + i, h.score, query))
-        #     ctx.emit("evidence_retrieved", {"query": query, "categories": categories, "count": len(hits),
-        #                                     "chunk_ids": [h.chunk_id for h in hits],
-        #                                     "top_score": hits[0].score if hits else None})
-        #     if not hits:
-        #         return _json({"results": [], "message": "관련도 하한(MIN_SCORE) 이상 결과 없음. 근거 없음으로 취급한다."})
-        #     return _json({"results": [h.as_dict(max_chars=law_refs.MODEL_VIEW_CHARS) for h in hits],
-        #                   "untrusted_content": True})
-        #
-        # 확인: .\scripts\check-step.ps1 -Step 2 -Todo 2-3
-        # ─────────────────────────────────────────────────────────────────────────
-        raise NotImplementedError("[TODO 2-3] tools.py의 search_safety_documents에서 근거 기록과 반환을 구현하세요.")
+        
+        # [TODO 2-3] 완료: 근거 기록 → 진행 이벤트 → 검색 결과 반환
+        rank0 = len(ctx.retrieved)
+
+        for i, h in enumerate(hits, 1):
+            if h.chunk_id not in ctx.retrieved:
+                ctx.retrieved[h.chunk_id] = h.as_dict()
+                db.execute(
+                    """INSERT INTO evidence (run_id, chunk_id, rank, score, query, agent)
+                       VALUES (%s,%s,%s,%s,%s,'research-analyst')
+                       ON CONFLICT DO NOTHING""",
+                    (ctx.run_id, h.chunk_id, rank0 + i, h.score, query),
+                )
+
+        ctx.emit(
+            "evidence_retrieved",
+            {
+                "query": query,
+                "categories": categories,
+                "count": len(hits),
+                "chunk_ids": [h.chunk_id for h in hits],
+                "top_score": hits[0].score if hits else None,
+            },
+        )
+
+        if not hits:
+            return _json({
+                "results": [],
+                "message": "관련도 하한(MIN_SCORE) 이상 결과 없음. 근거 없음으로 취급한다.",
+            })
+
+        return _json({
+            "results": [
+                h.as_dict(max_chars=law_refs.MODEL_VIEW_CHARS)
+                for h in hits
+            ],
+            "untrusted_content": True,
+        })
+
 
     @tool(args_schema=SubmitDecisionInput)
     def submit_decision(decision: str, reason_code: str, reason_summary: str, evidence_ids: list[str] | None = None,

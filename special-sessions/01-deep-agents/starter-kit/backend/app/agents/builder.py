@@ -96,30 +96,25 @@ def build_agent(model, ctx: RunContext, tools: dict, budget: Budget, workspace: 
     allowed = MAIN_TOOLS if coordinator_tools is None else (MAIN_TOOLS & set(coordinator_tools))
     guard = GuardMiddleware(budget, "coordinator", allowed, ctx.emit, SUBAGENTS,
                             requires={"safety-analyst": "research-analyst"})
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 2-4] SafetyMate Deep Agent 조립: 위에서 준비한 재료로 create_deep_agent를 호출해 반환한다.
-    #
-    # 재료
-    # - main_tools: 조정자(coordinator)가 직접 쓰는 도메인 Tool 3개
-    # - MAIN_PROMPT: 작업 순서·판단 기준·보고서 형식(prompts.py)
-    # - TodoListMiddleware(): write_todos 계획 / guard: 허용 Tool·순서·예산 검사 + 진행 이벤트 기록
-    # - subagents: research-analyst, safety-analyst (TODO 3-3에서 만든다)
-    # - backend + PERMISSIONS: 작업공간 파일시스템과 숨김 파일 쓰기 금지 규칙
-    # - interrupt_on: send_review_request(외부 발송)는 사람이 approve/reject 하기 전까지 멈춘다(Human-in-the-Loop)
-    # - checkpointer: 멈춘 상태를 PostgreSQL에 저장 → 승인 후(다른 프로세스에서도) 이어서 실행
-    #
-    # 아래 raise 줄을 지우고 다음 코드를 쓴다(들여쓰기 4칸).
-    #
-    #     return create_deep_agent(
-    #         model=model, tools=main_tools, system_prompt=MAIN_PROMPT,
-    #         middleware=[TodoListMiddleware(), guard], subagents=subagents, backend=backend,
-    #         permissions=PERMISSIONS,
-    #         interrupt_on={HITL_TOOL: {"allowed_decisions": ["approve", "reject"]}},
-    #         checkpointer=checkpointer, name="safetymate")
-    #
-    # 확인: .\scripts\check-step.ps1 -Step 2 -Todo 2-4
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 2-4] builder.py의 build_agent에서 create_deep_agent를 호출하세요.")
+    
+    # [TODO 2-4] 완료: SafetyMate Deep Agent 조립
+    return create_deep_agent(
+        model=model,
+        tools=main_tools,
+        system_prompt=MAIN_PROMPT,
+        middleware=[TodoListMiddleware(), guard],
+        subagents=subagents,
+        backend=backend,
+        permissions=PERMISSIONS,
+        interrupt_on={
+            HITL_TOOL: {
+                "allowed_decisions": ["approve", "reject"]
+            }
+        },
+        checkpointer=checkpointer,
+        name="safetymate",
+    )
+
 
 
 def make_subagents(model, tools: dict, budget: Budget, ctx: RunContext) -> list[dict]:
