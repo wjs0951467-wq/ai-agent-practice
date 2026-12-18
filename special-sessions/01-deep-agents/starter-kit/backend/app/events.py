@@ -180,38 +180,27 @@ def pre_gate(conn, user_id: str, reg: Registration, retry_failed: bool = False,
     existing = _existing_run(conn, user_id, e, retry_failed, renew_expired)
     if existing:                                          # 같은 버전 재수신 → 새 실행 없음(멱등)
         return GateResult("existing", existing_run_id=str(existing["run_id"]))
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 3-1] 이벤트 사전 판단(LLM 호출 0): 아래 4가지면 서버가 바로 SILENT로 끝낸다. 위에서부터 순서대로 검사한다.
-    #
-    #   ① 다른 event_id로 같은 본문을 이미 처리함(재게시)   → SILENT / DUPLICATE_EVENT
-    #   ② 같은 event_id의 새 버전인데 판단에 영향을 주는 필드(material_hash)가 그대로 → SILENT / NON_MATERIAL_CHANGE
-    #   ③ 이미 더 최신 버전을 처리함(늦게 도착한 옛 버전)   → SILENT / STALE_VERSION
-    #   ④ 해결 공지이고 담당자의 관련 평가도 이미 해결됨      → SILENT / ALREADY_RESOLVED
-    #   그 밖에는 Deep Agent가 판단한다 → GateResult("agent", previous=이전 상태)
-    #   (같은 event_id의 새 버전이고 material_hash가 바뀌었으면 '실질 정정'이라 agent로 간다.)
-    #
-    # 아래 raise 줄을 지우고 다음 코드를 쓴다(들여쓰기 4칸). 조회 함수 4개(_duplicate_of 등)는 위에 이미 있다.
-    #
-    #     dup = _duplicate_of(conn, user_id, reg)
-    #     if dup:
-    #         return GateResult("deterministic", "SILENT", "DUPLICATE_EVENT",
-    #                           f"동일 내용의 이벤트 {dup['event_id']}를 이미 처리했습니다(재게시로 판단).",
-    #                           duplicate_of=dup["event_id"])
-    #     prev = _previous_state(conn, user_id, e)
-    #     if prev and prev["last_version"] < e.version and prev["material_hash"] == reg.material_hash:
-    #         return GateResult("deterministic", "SILENT", "NON_MATERIAL_CHANGE",
-    #                           f"v{prev['last_version']} 대비 판단에 영향을 주는 내용 변경이 없습니다(표기·비고 변경).",
-    #                           previous=prev)
-    #     if prev and prev["last_version"] > e.version:
-    #         return GateResult("deterministic", "SILENT", "STALE_VERSION",
-    #                           f"이미 더 최신 버전 v{prev['last_version']}을 처리했습니다.", previous=prev)
-    #     resolved = _resolved_assessment(conn, user_id, e)
-    #     if resolved:
-    #         return GateResult("deterministic", "SILENT", "ALREADY_RESOLVED",
-    #                           f"관련 이슈 '{resolved['title']}'는 이미 해결(RESOLVED) 상태이며 이벤트도 해결 상태입니다.",
-    #                           previous=prev)
-    #     return GateResult("agent", previous=prev)
-    #
-    # 확인: .\scripts\check-step.ps1 -Step 3 -Todo 3-1
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 3-1] events.py의 pre_gate에서 중복·비실질 변경·이전 버전·해결됨 규칙을 구현하세요.")
+       # [TODO 3-1] 완료: 재게시 → 비실질 변경 → 옛 버전 → 해결됨 순서로 검사, 나머지는 Agent
+    dup = _duplicate_of(conn, user_id, reg)
+    if dup:
+        return GateResult("deterministic", "SILENT", "DUPLICATE_EVENT",
+                          f"동일 내용의 이벤트 {dup['event_id']}를 이미 처리했습니다(재게시로 판단).",
+                          duplicate_of=dup["event_id"])
+
+    prev = _previous_state(conn, user_id, e)
+    if prev and prev["last_version"] < e.version and prev["material_hash"] == reg.material_hash:
+        return GateResult("deterministic", "SILENT", "NON_MATERIAL_CHANGE",
+                          f"v{prev['last_version']} 대비 판단에 영향을 주는 내용 변경이 없습니다(표기·비고 변경).",
+                          previous=prev)
+
+    if prev and prev["last_version"] > e.version:
+        return GateResult("deterministic", "SILENT", "STALE_VERSION",
+                          f"이미 더 최신 버전 v{prev['last_version']}을 처리했습니다.", previous=prev)
+
+    resolved = _resolved_assessment(conn, user_id, e)
+    if resolved:
+        return GateResult("deterministic", "SILENT", "ALREADY_RESOLVED",
+                          f"관련 이슈 '{resolved['title']}'는 이미 해결(RESOLVED) 상태이며 이벤트도 해결 상태입니다.",
+                          previous=prev)
+
+    return GateResult("agent", previous=prev)

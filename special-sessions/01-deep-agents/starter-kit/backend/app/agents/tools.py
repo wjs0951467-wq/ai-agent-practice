@@ -86,23 +86,11 @@ def build_tools(ctx: RunContext, execute_review_request) -> dict:
     @tool
     def get_user_profile() -> str:
         """현재 사용자(담당자)의 사업장·업종·직무·보유 설비·관심 위험·알림 설정을 반환한다."""
-        # ─────────────────────────────────────────────────────────────────────────
-        # [TODO 3-2] 사용자 프로필 Tool: 현재 실행의 담당자(ctx.user_id) 프로필을 반환한다.
-        #
-        # 규칙
-        # - 사용자 ID는 Tool 인자로 받지 않는다(모델이 다른 사용자를 조회할 수 없게). 실행 컨텍스트 ctx.user_id만 쓴다.
-        # - 반환 JSON에서 "user_id" 키는 뺀다(판단에 필요 없고 LangSmith Trace로 외부에 나가므로).
-        #
-        # 아래 raise 줄을 지우고 직접 쓴다(직접 작성, 들여쓰기 8칸).
-        #
-        # 힌트(검사가 확인하는 것)
-        # - db.fetch_one으로 user_profiles 테이블의 profile 열(JSON)을 ctx.user_id 조건으로 한 행 읽는다(%s 매개변수 사용).
-        # - 행이 없으면 _json({"error": "PROFILE_NOT_FOUND"})를 반환한다.
-        # - 행이 있으면 profile에서 "user_id" 키만 뺀 dict를 _json(...)으로 반환한다.
-        #
-        # 확인: .\scripts\check-step.ps1 -Step 3 -Todo 3-2
-        # ─────────────────────────────────────────────────────────────────────────
-        raise NotImplementedError("[TODO 3-2] tools.py의 get_user_profile을 구현하세요.")
+               # [TODO 3-2] 완료: 실행 컨텍스트의 사용자만 조회, 식별자(user_id)는 모델에 주지 않는다
+        row = db.fetch_one("SELECT profile FROM user_profiles WHERE user_id=%s", (ctx.user_id,))
+        if not row:
+            return _json({"error": "PROFILE_NOT_FOUND"})
+        return _json({k: v for k, v in row["profile"].items() if k != "user_id"})
 
     @tool
     def get_previous_state() -> str:

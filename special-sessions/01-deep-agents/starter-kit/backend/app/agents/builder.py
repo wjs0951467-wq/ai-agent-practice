@@ -119,31 +119,16 @@ def build_agent(model, ctx: RunContext, tools: dict, budget: Budget, workspace: 
 
 def make_subagents(model, tools: dict, budget: Budget, ctx: RunContext) -> list[dict]:
     """조정자가 task Tool로 일을 맡길 Subagent 2개의 정의(dict) 목록."""
-    # ─────────────────────────────────────────────────────────────────────────────
-    # [TODO 3-3] Subagent 정의: 조정자는 task(subagent_type=이름, description=맡길 일)로 위임한다.
-    #
-    # 각 dict의 키
-    # - name: task에서 부를 이름 / description: 조정자가 언제 맡길지 고르는 설명
-    # - system_prompt: Subagent 전용 지시문(prompts.py) / tools: 그 Subagent만 쓰는 도메인 Tool
-    # - model: 같은 모델 / middleware: 그 Subagent의 허용 Tool을 검사하는 GuardMiddleware
-    # 파일 Tool(ls·read_file·write_file·edit_file)은 Deep Agents가 자동으로 붙인다. 두 Subagent는 같은 작업공간을
-    # 쓰므로 research-analyst가 쓴 /research.md를 safety-analyst가 읽을 수 있다.
-    #
-    # 아래 raise 줄을 지우고 다음 코드를 쓴다(들여쓰기 4칸).
-    #
-    #     return [
-    #         {"name": "research-analyst",
-    #          "description": "산업안전 공식 자료 코퍼스에서 이벤트 관련 근거와 유사 사고사례를 검색하고 출처를 정리해 "
-    #                         "/research.md, /evidence.json에 저장한다.",
-    #          "system_prompt": RESEARCH_PROMPT, "tools": [tools["search_safety_documents"]], "model": model,
-    #          "middleware": [GuardMiddleware(budget, "research-analyst", RESEARCH_TOOLS, ctx.emit)]},
-    #         {"name": "safety-analyst",
-    #          "description": "담당자의 기존 안전관리 문서와 신규 이벤트·근거를 비교해 관련성·보완 필요성·개선안 초안을 "
-    #                         "/analysis.md에 작성한다.",
-    #          "system_prompt": ANALYSIS_PROMPT, "tools": [tools["get_existing_assessment"]], "model": model,
-    #          "middleware": [GuardMiddleware(budget, "safety-analyst", ANALYSIS_TOOLS, ctx.emit)]},
-    #     ]
-    #
-    # 확인: .\scripts\check-step.ps1 -Step 3 -Todo 3-3
-    # ─────────────────────────────────────────────────────────────────────────────
-    raise NotImplementedError("[TODO 3-3] builder.py의 make_subagents에서 Subagent 2개를 정의하세요.")
+       # [TODO 3-3] 완료: 근거 조사(research-analyst)와 기존 문서 비교(safety-analyst)를 나눠 맡긴다
+    return [
+        {"name": "research-analyst",
+         "description": "산업안전 공식 자료 코퍼스에서 이벤트 관련 근거와 유사 사고사례를 검색하고 출처를 정리해 "
+                        "/research.md, /evidence.json에 저장한다.",
+         "system_prompt": RESEARCH_PROMPT, "tools": [tools["search_safety_documents"]], "model": model,
+         "middleware": [GuardMiddleware(budget, "research-analyst", RESEARCH_TOOLS, ctx.emit)]},
+        {"name": "safety-analyst",
+         "description": "담당자의 기존 안전관리 문서와 신규 이벤트·근거를 비교해 관련성·보완 필요성·개선안 초안을 "
+                        "/analysis.md에 작성한다.",
+         "system_prompt": ANALYSIS_PROMPT, "tools": [tools["get_existing_assessment"]], "model": model,
+         "middleware": [GuardMiddleware(budget, "safety-analyst", ANALYSIS_TOOLS, ctx.emit)]},
+    ]
